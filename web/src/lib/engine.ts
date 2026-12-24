@@ -96,8 +96,9 @@ export interface ActiveEffect {
 
 export interface CycleEvent {
   cycle: number;
-  category: 'forecast' | 'surprise' | 'lawsuit' | 'auction' | 'finance' | 'market';
+  category: 'forecast' | 'surprise' | 'lawsuit' | 'auction' | 'finance' | 'market' | 'vacancy' | 'fine';
   city: CityId | null;
+  prop_id?: number | null;
   amount_cents: number;
   description: string;
 }
@@ -115,6 +116,7 @@ export interface RunStats {
   total_iptu_paid_cents: number;
   total_renovations_paid_cents: number;
   total_interest_paid_cents: number;
+  total_inflation_lost_cents: number;
   total_lawsuits_paid_cents: number;
   total_fines_paid_cents: number;
   lawsuits_count: number;

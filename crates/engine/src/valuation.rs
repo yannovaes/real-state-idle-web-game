@@ -1,6 +1,6 @@
 use crate::constants::{
     BPS_ONE, BROKERAGE_FEE_BPS, CITY_SPECS, CityId, FISCAL_FINE_BPS, FORCED_AUCTION_DISCOUNT_BPS,
-    IPTU_MULT_MAX_BPS, IPTU_MULT_MIN_BPS, LAWSUIT_MAX_CONDITION, LOAN_INTEREST_NORMAL_BPS,
+    INFLATION_BPS, IPTU_MULT_MAX_BPS, IPTU_MULT_MIN_BPS, LAWSUIT_MAX_CONDITION, LOAN_INTEREST_NORMAL_BPS,
     LOAN_INTEREST_TIGHT_BPS, MAX_DEBT_TO_EQUITY_BPS, MEAN_REVERSION_BPS, MULT_MAX_BPS,
     MULT_MIN_BPS, PropertyType, RENOVATION_COST_PER_PT_BPS, EXEMPLARY_RENT_BONUS_BPS, fit_bps,
 };
@@ -107,8 +107,8 @@ pub fn lawsuit_probability_bps(condition: u8) -> i64 {
         return 0;
     }
     let d = (LAWSUIT_MAX_CONDITION - condition) as i128;
-    // 50^2 = 2_500 -> divisão inteira exata em bps
-    500 + ((7_000 * d * d) / 2_500) as i64
+    let max_c = LAWSUIT_MAX_CONDITION as i128;
+    500 + ((7_000 * d * d) / (max_c * max_c)) as i64
 }
 
 /// Valor da indenização judicial em centavos quando `condition <= 50`.
@@ -119,7 +119,7 @@ pub fn lawsuit_penalty_cents(city: CityId, condition: u8) -> i64 {
     }
     let spec = &CITY_SPECS[city.index()];
     let d = (LAWSUIT_MAX_CONDITION - condition) as i64;
-    let penalty_bps = 2_000 + d * 60; // (3_000 / 50) = 60 exato
+    let penalty_bps = 2_000 + (3_000 * d) / (LAWSUIT_MAX_CONDITION as i64);
     mul_bps(spec.base_price_cents, penalty_bps)
 }
 
@@ -141,7 +141,15 @@ pub fn loan_interest_cents(debt_cents: i64, credit_tight: bool) -> i64 {
     mul_bps(debt_cents, rate)
 }
 
-/// Teto máximo de dívida permitido (50% do patrimônio líquido).
+/// Erosão da inflação trimestral (1,00%) aplicada apenas sobre caixa positivo parado.
+pub fn cash_inflation_loss_cents(cash_cents: i64) -> i64 {
+    if cash_cents <= 0 {
+        return 0;
+    }
+    mul_bps(cash_cents, INFLATION_BPS)
+}
+
+/// Teto máximo de dívida permitido (60% do patrimônio líquido).
 pub fn max_debt_cents(net_worth_cents: i64) -> i64 {
     if net_worth_cents <= 0 {
         return 0;
@@ -176,15 +184,15 @@ mod tests {
 
     #[test]
     fn risco_juridico_quadratico_exato() {
-        assert_eq!(lawsuit_probability_bps(51), 0);
-        assert_eq!(lawsuit_probability_bps(50), 500);   // 5,00%
-        assert_eq!(lawsuit_probability_bps(40), 780);   // 7,80%
-        assert_eq!(lawsuit_probability_bps(25), 2_250); // 22,50%
+        assert_eq!(lawsuit_probability_bps(41), 0);
+        assert_eq!(lawsuit_probability_bps(40), 500);   // 5,00%
+        assert_eq!(lawsuit_probability_bps(30), 937);   // 9,37%
+        assert_eq!(lawsuit_probability_bps(20), 2_250); // 22,50%
         assert_eq!(lawsuit_probability_bps(0), 7_500);  // 75,00%
 
-        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, 51), 0);
-        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, 50), 20_000 * BRL);
-        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, 25), 35_000 * BRL);
+        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, 41), 0);
+        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, 40), 20_000 * BRL);
+        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, 20), 35_000 * BRL);
         assert_eq!(lawsuit_penalty_cents(CityId::Litoral, 0), 50_000 * BRL);
     }
 
@@ -209,5 +217,12 @@ mod tests {
         assert_eq!(forced_auction_net_cents(100_000 * BRL), 71_250 * BRL);
         // Com condição 0, desconto seria 35% (R$ 65k), acima do piso de 40% (R$ 40k)
         assert_eq!(property_market_value_cents(CityId::Litoral, BPS_ONE, 0), 65_000 * BRL);
+    }
+
+    #[test]
+    fn inflacao_trimestral_incide_apenas_sobre_caixa_positivo() {
+        assert_eq!(cash_inflation_loss_cents(0), 0);
+        assert_eq!(cash_inflation_loss_cents(-50_000 * BRL), 0);
+        assert_eq!(cash_inflation_loss_cents(500_000 * BRL), 5_000 * BRL);
     }
 }

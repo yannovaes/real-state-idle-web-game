@@ -111,6 +111,8 @@ pub enum EventCategory {
     Auction,
     Finance,
     Market,
+    Vacancy,
+    Fine,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +120,7 @@ pub struct CycleEvent {
     pub cycle: u8,
     pub category: EventCategory,
     pub city: Option<CityId>,
+    pub prop_id: Option<u32>,
     pub amount_cents: i64,
     pub description: String,
 }
@@ -150,6 +153,7 @@ pub struct RunStats {
     pub total_iptu_paid_cents: i64,
     pub total_renovations_paid_cents: i64,
     pub total_interest_paid_cents: i64,
+    pub total_inflation_lost_cents: i64,
     pub total_lawsuits_paid_cents: i64,
     pub total_fines_paid_cents: i64,
     pub lawsuits_count: u32,

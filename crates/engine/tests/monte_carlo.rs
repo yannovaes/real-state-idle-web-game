@@ -362,6 +362,11 @@ fn print_report(name: &str, results: &[(GameState, usize)]) {
         .map(|(s, _)| s.stats.total_renovations_paid_cents as f64)
         .sum::<f64>()
         / n;
+    let avg_infl = results
+        .iter()
+        .map(|(s, _)| s.stats.total_inflation_lost_cents as f64)
+        .sum::<f64>()
+        / n;
 
     println!("\n=== {name} ({} runs) ===", results.len());
     println!(
@@ -385,10 +390,11 @@ fn print_report(name: &str, results: &[(GameState, usize)]) {
         avg_props, avg_actions, avg_lawsuits, avg_auctions
     );
     println!(
-        "  Fluxo méd. -> Aluguel: R$ {:.0} | IPTU: R$ {:.0} | Reforma: R$ {:.0}",
+        "  Fluxo méd. -> Aluguel: R$ {:.0} | IPTU: R$ {:.0} | Reforma: R$ {:.0} | Inflação: R$ {:.0}",
         avg_rent / 100.0,
         avg_iptu / 100.0,
-        avg_reno / 100.0
+        avg_reno / 100.0,
+        avg_infl / 100.0
     );
 }
 
@@ -427,4 +433,17 @@ fn monte_carlo_2000_runs() {
     print_report("Diversificado Passivo", &passive);
     print_report("Diversificado Ativo (realiza lucro)", &active);
     print_report("Especulador Alavancado", &leveraged);
+}
+
+#[test]
+fn nao_fazer_nada_perde_por_inflacao() {
+    let actions = vec![Action::AdvanceCycle; 40];
+    let summary = replay(42, GameMode::Standard, &actions).expect("replay válido");
+    assert_eq!(summary.outcome, GameStatus::Lost);
+    assert!(summary.final_net_worth_cents < 340_000 * BRL);
+    assert!(summary.final_net_worth_cents > 330_000 * BRL);
+    assert_eq!(
+        summary.final_net_worth_cents + summary.stats.total_inflation_lost_cents,
+        INITIAL_CASH_CENTS
+    );
 }

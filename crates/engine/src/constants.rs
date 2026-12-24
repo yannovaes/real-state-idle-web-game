@@ -14,6 +14,7 @@ pub const TOTAL_CYCLES: u8 = 40;
 pub const LAST_FORECAST_CYCLE: u8 = 38;
 pub const INITIAL_CASH_CENTS: i64 = 500_000 * BRL;
 pub const BANKRUPTCY_THRESHOLD_CENTS: i64 = 300_000 * BRL;
+pub const INFLATION_BPS: i64 = 100; // 1,00%/trimestre sobre caixa positivo parado
 
 // Custos operacionais e crédito
 pub const RENOVATION_COST_PER_PT_BPS: i64 = 35; // 0,35% do preço base por ponto
@@ -48,7 +49,7 @@ pub const EXEMPLARY_TENANT_CHANCE_BPS: i64 = 300; // 3%/ciclo (rented e C >= 85)
 pub const EXEMPLARY_MIN_CONDITION: u8 = 85;
 pub const EXEMPLARY_COND_BONUS: u8 = 5;
 pub const EXEMPLARY_RENT_BONUS_BPS: i64 = 1_000; // +10% no aluguel do ciclo
-pub const LAWSUIT_MAX_CONDITION: u8 = 50;
+pub const LAWSUIT_MAX_CONDITION: u8 = 40;
 pub const FISCAL_FINE_MAX_CONDITION: u8 = 60;
 pub const FISCAL_FINE_BPS: i64 = 800; // 8% do preço base
 pub const MASS_DEFAULT_PROP_CHANCE_BPS: i64 = 2_000; // 20% por imóvel

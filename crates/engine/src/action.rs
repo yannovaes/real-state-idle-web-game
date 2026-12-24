@@ -16,7 +16,7 @@ use crate::state::{
     RunSummary, SaleMode,
 };
 use crate::valuation::{
-    clamp_iptu_multiplier_bps, clamp_multiplier_bps, cycle_iptu_cents, cycle_rent_cents,
+    cash_inflation_loss_cents, clamp_iptu_multiplier_bps, clamp_multiplier_bps, cycle_iptu_cents, cycle_rent_cents,
     exemplary_rent_bonus_cents, fiscal_fine_cents, forced_auction_net_cents,
     lawsuit_penalty_cents, lawsuit_probability_bps, loan_interest_cents, max_debt_cents, mul_bps,
     property_market_value_cents, renovation_cost_cents, revert_multiplier_to_mean,
@@ -246,6 +246,7 @@ impl GameState {
                 cycle: self.cycle,
                 category: EventCategory::Market,
                 city: Some(prop.city),
+                prop_id: Some(prop.id),
                 amount_cents: net,
                 description: format!("{} vendido (líquido pós-corretagem)", prop.prop_type.display_name()),
             });
@@ -331,6 +332,14 @@ impl GameState {
             if defaulted_ids.contains(&prop_id) {
                 self.properties[idx].status = PropertyStatus::Vacant;
                 skip_rent_ids.push(prop_id);
+                self.last_cycle_events.push(CycleEvent {
+                    cycle: self.cycle,
+                    category: EventCategory::Vacancy,
+                    city: Some(city),
+                    prop_id: Some(prop_id),
+                    amount_cents: 0,
+                    description: "Inquilino inadimplente despejado (imóvel vago)".to_string(),
+                });
                 continue;
             }
 
@@ -355,6 +364,7 @@ impl GameState {
                             cycle: self.cycle,
                             category: EventCategory::Lawsuit,
                             city: Some(city),
+                            prop_id: Some(prop_id),
                             amount_cents: -penalty,
                             description: format!(
                                 "Ação judicial em {} (condição {cond}%)",
@@ -374,6 +384,14 @@ impl GameState {
                         let leave_chance = (TENANT_LEAVE_CHANCE_BPS + vacancy_extra).clamp(0, BPS_ONE);
                         if rng.chance_bps(leave_chance) {
                             self.properties[idx].status = PropertyStatus::Vacant;
+                            self.last_cycle_events.push(CycleEvent {
+                                cycle: self.cycle,
+                                category: EventCategory::Vacancy,
+                                city: Some(city),
+                                prop_id: Some(prop_id),
+                                amount_cents: 0,
+                                description: "Inquilino saiu (imóvel ficou vago)".to_string(),
+                            });
                         }
                     }
                 }
@@ -388,7 +406,8 @@ impl GameState {
             }
         }
 
-        // 4. Fluxo de caixa (aluguéis, IPTU de todos os imóveis e juros).
+        // 4. Fluxo de caixa (inflação sobre caixa parado no trimestre, aluguéis, IPTU e juros).
+        let inflation_loss = cash_inflation_loss_cents(self.cash_cents);
         let mut cycle_rent_total = 0i64;
         let mut cycle_iptu_total = 0i64;
 
@@ -415,10 +434,12 @@ impl GameState {
         self.cash_cents += cycle_rent_total;
         self.cash_cents -= cycle_iptu_total;
         self.cash_cents -= interest;
+        self.cash_cents -= inflation_loss;
 
         self.stats.total_rent_collected_cents += cycle_rent_total;
         self.stats.total_iptu_paid_cents += cycle_iptu_total;
         self.stats.total_interest_paid_cents += interest;
+        self.stats.total_inflation_lost_cents += inflation_loss;
 
         // 5. Solvência: Leilão Judicial Instantâneo se caixa ficar negativo.
         while self.cash_cents < 0 && !self.properties.is_empty() {
@@ -445,6 +466,7 @@ impl GameState {
                 cycle: self.cycle,
                 category: EventCategory::Auction,
                 city: Some(victim.city),
+                prop_id: Some(victim.id),
                 amount_cents: proceeds,
                 description: format!(
                     "Leilão judicial forçado de {} (deságio -25% + corretagem)",
@@ -611,6 +633,7 @@ impl GameState {
                     cycle: self.cycle,
                     category: EventCategory::Forecast,
                     city: forecast.target_city,
+                    prop_id: None,
                     amount_cents: 0,
                     description: format!("Confirmado: {}", spec.label),
                 });
@@ -627,6 +650,7 @@ impl GameState {
                     cycle: self.cycle,
                     category: EventCategory::Forecast,
                     city: forecast.target_city,
+                    prop_id: None,
                     amount_cents: 0,
                     description: format!("Falso alarme: {}", spec.label),
                 });
@@ -683,17 +707,35 @@ impl GameState {
                 }
             }
             SurpriseKind::MultaFiscal => {
+                let mut fined: Vec<(u32, CityId, i64)> = Vec::new();
                 let mut total_fine = 0i64;
                 for prop in &self.properties {
                     if prop.condition <= FISCAL_FINE_MAX_CONDITION {
-                        total_fine += fiscal_fine_cents(prop.city);
+                        let fine = fiscal_fine_cents(prop.city);
+                        total_fine += fine;
+                        fined.push((prop.id, prop.city, fine));
                     }
                 }
                 if total_fine > 0 {
                     self.cash_cents -= total_fine;
                     self.stats.total_fines_paid_cents += total_fine;
+                    for (pid, pcity, fine) in fined {
+                        self.last_cycle_events.push(CycleEvent {
+                            cycle: self.cycle,
+                            category: EventCategory::Fine,
+                            city: Some(pcity),
+                            prop_id: Some(pid),
+                            amount_cents: -fine,
+                            description: "Multa fiscal por condição ≤ 60%".to_string(),
+                        });
+                    }
+                } else {
+                    self.push_surprise_log(
+                        None,
+                        0,
+                        "Vistoria fiscal — nenhum imóvel ≤ 60%",
+                    );
                 }
-                self.push_surprise_log(None, -total_fine, spec.label);
             }
             SurpriseKind::GreveTransportes => {
                 let city = pick_random_city(rng);
@@ -734,6 +776,7 @@ impl GameState {
             cycle: self.cycle,
             category: EventCategory::Surprise,
             city,
+            prop_id: None,
             amount_cents,
             description: format!("Surpresa: {desc}"),
         });
