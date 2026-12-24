@@ -1,0 +1,342 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use axum::{
+    Json,
+    extract::{FromRequestParts, State},
+    http::{header, request::Parts},
+};
+use jsonwebtoken::{Header, Validation, decode, encode};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    AppState,
+    db::{DbError, UserRecord},
+    error::ApiError,
+};
+
+const SESSION_TTL_SECS: u64 = 7 * 24 * 3600; // 7 dias
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SessionClaims {
+    pub sub: String,
+    pub username: String,
+    pub is_guest: bool,
+    pub typ: String,
+    pub iat: u64,
+    pub exp: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    pub user_id: String,
+    pub username: String,
+    pub is_guest: bool,
+}
+
+impl FromRequestParts<AppState> for AuthUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let auth_header = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or(ApiError::Unauthorized("missing_authorization"))?;
+
+        let token = auth_header
+            .strip_prefix("Bearer ")
+            .ok_or(ApiError::Unauthorized("invalid_authorization_scheme"))?;
+
+        let claims = decode::<SessionClaims>(
+            token,
+            &state.cfg.jwt_decoding_key,
+            &Validation::default(),
+        )
+        .map_err(|_| ApiError::Unauthorized("invalid_or_expired_token"))?
+        .claims;
+
+        if claims.typ != "session" {
+            return Err(ApiError::Unauthorized("wrong_token_type"));
+        }
+
+        Ok(AuthUser {
+            user_id: claims.sub,
+            username: claims.username,
+            is_guest: claims.is_guest,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RegisterReq {
+    pub username: String,
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Deserialize)]
+pub struct LoginReq {
+    pub identifier: String,
+    pub password: String,
+}
+
+#[derive(Serialize)]
+pub struct UserPublic {
+    pub id: String,
+    pub username: String,
+    pub is_guest: bool,
+}
+
+#[derive(Serialize)]
+pub struct AuthResponse {
+    pub token: String,
+    pub user: UserPublic,
+}
+
+pub async fn register(
+    State(state): State<AppState>,
+    Json(req): Json<RegisterReq>,
+) -> Result<Json<AuthResponse>, ApiError> {
+    let username = req.username.trim().to_string();
+    let email = req.email.trim().to_lowercase();
+
+    if !is_valid_username(&username) {
+        return Err(ApiError::BadRequest("invalid_username"));
+    }
+    if !is_valid_email(&email) {
+        return Err(ApiError::BadRequest("invalid_email"));
+    }
+    if req.password.len() < 8 || req.password.len() > 128 {
+        return Err(ApiError::BadRequest("invalid_password_length"));
+    }
+
+    let password_hash = hash_password_bounded(&state, req.password).await?;
+    let user_id = Uuid::new_v4().to_string();
+    let now = unix_now_secs();
+
+    state
+        .db
+        .create_user(UserRecord {
+            id: user_id.clone(),
+            username: username.clone(),
+            email: Some(email),
+            password_hash: Some(password_hash),
+            is_guest: false,
+            created_at: now as i64,
+        })
+        .await
+        .map_err(|e| match e {
+            DbError::UniqueViolation(msg) => {
+                if msg.contains("users.email") {
+                    ApiError::Conflict("email_already_taken")
+                } else {
+                    ApiError::Conflict("username_already_taken")
+                }
+            }
+            DbError::Other(err) => {
+                tracing::error!("erro ao criar usuário: {err}");
+                ApiError::Internal
+            }
+        })?;
+
+    let token = issue_session_token(&state, &user_id, &username, false)?;
+    Ok(Json(AuthResponse {
+        token,
+        user: UserPublic {
+            id: user_id,
+            username,
+            is_guest: false,
+        },
+    }))
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    Json(req): Json<LoginReq>,
+) -> Result<Json<AuthResponse>, ApiError> {
+    let identifier = req.identifier.trim().to_string();
+    if identifier.is_empty() || req.password.is_empty() || req.password.len() > 128 {
+        return Err(ApiError::Unauthorized("invalid_credentials"));
+    }
+
+    let user = state
+        .db
+        .find_user_by_login(identifier)
+        .await
+        .map_err(|e| {
+            tracing::error!("erro ao buscar usuário: {e:?}");
+            ApiError::Internal
+        })?
+        .ok_or(ApiError::Unauthorized("invalid_credentials"))?;
+
+    let stored_hash = user
+        .password_hash
+        .ok_or(ApiError::Unauthorized("invalid_credentials"))?;
+
+    let valid = verify_password_bounded(&state, req.password, stored_hash).await?;
+    if !valid {
+        return Err(ApiError::Unauthorized("invalid_credentials"));
+    }
+
+    let token = issue_session_token(&state, &user.id, &user.username, user.is_guest)?;
+    Ok(Json(AuthResponse {
+        token,
+        user: UserPublic {
+            id: user.id,
+            username: user.username,
+            is_guest: user.is_guest,
+        },
+    }))
+}
+
+pub async fn guest(State(state): State<AppState>) -> Result<Json<AuthResponse>, ApiError> {
+    let user_id = Uuid::new_v4().to_string();
+    let short_tag = &user_id[..6];
+    let username = format!("Visitante_{short_tag}");
+    let now = unix_now_secs();
+
+    state
+        .db
+        .create_user(UserRecord {
+            id: user_id.clone(),
+            username: username.clone(),
+            email: None,
+            password_hash: None,
+            is_guest: true,
+            created_at: now as i64,
+        })
+        .await
+        .map_err(|e| {
+            tracing::error!("erro ao criar guest: {e:?}");
+            ApiError::Internal
+        })?;
+
+    let token = issue_session_token(&state, &user_id, &username, true)?;
+    Ok(Json(AuthResponse {
+        token,
+        user: UserPublic {
+            id: user_id,
+            username,
+            is_guest: true,
+        },
+    }))
+}
+
+pub async fn me(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> Result<Json<UserPublic>, ApiError> {
+    let record = state
+        .db
+        .find_user_by_id(user.user_id)
+        .await
+        .map_err(|_| ApiError::Internal)?
+        .ok_or(ApiError::Unauthorized("user_not_found"))?;
+
+    Ok(Json(UserPublic {
+        id: record.id,
+        username: record.username,
+        is_guest: record.is_guest,
+    }))
+}
+
+fn issue_session_token(
+    state: &AppState,
+    user_id: &str,
+    username: &str,
+    is_guest: bool,
+) -> Result<String, ApiError> {
+    let now = unix_now_secs();
+    let claims = SessionClaims {
+        sub: user_id.to_string(),
+        username: username.to_string(),
+        is_guest,
+        typ: "session".to_string(),
+        iat: now,
+        exp: now + SESSION_TTL_SECS,
+    };
+
+    encode(&Header::default(), &claims, &state.cfg.jwt_encoding_key)
+        .map_err(|_| ApiError::Internal)
+}
+
+async fn hash_password_bounded(state: &AppState, password: String) -> Result<String, ApiError> {
+    let _permit = state
+        .hash_sem
+        .acquire()
+        .await
+        .map_err(|_| ApiError::Internal)?;
+
+    tokio::task::spawn_blocking(move || {
+        Argon2::default()
+            .hash_password(password.as_bytes())
+            .map(|h| h.to_string())
+            .map_err(|_| ApiError::Internal)
+    })
+    .await
+    .map_err(|_| ApiError::Internal)?
+}
+
+async fn verify_password_bounded(
+    state: &AppState,
+    password: String,
+    stored_hash: String,
+) -> Result<bool, ApiError> {
+    let _permit = state
+        .hash_sem
+        .acquire()
+        .await
+        .map_err(|_| ApiError::Internal)?;
+
+    tokio::task::spawn_blocking(move || {
+        let parsed = PasswordHash::new(&stored_hash).map_err(|_| ApiError::Internal)?;
+        Ok(Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok())
+    })
+    .await
+    .map_err(|_| ApiError::Internal)?
+}
+
+fn is_valid_username(u: &str) -> bool {
+    (3..=24).contains(&u.len())
+        && u.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn is_valid_email(e: &str) -> bool {
+    e.len() <= 120
+        && !e.contains(' ')
+        && match e.split_once('@') {
+            Some((local, domain)) => !local.is_empty() && domain.contains('.') && domain.len() >= 3,
+            None => false,
+        }
+}
+
+pub fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("relógio do sistema anterior a 1970")
+        .as_secs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argon2_hash_e_verify_funcionam() {
+        let hash = Argon2::default()
+            .hash_password(b"minha-senha-segura")
+            .unwrap()
+            .to_string();
+        let parsed = PasswordHash::new(&hash).unwrap();
+        assert!(Argon2::default().verify_password(b"minha-senha-segura", &parsed).is_ok());
+        assert!(Argon2::default().verify_password(b"senha-errada", &parsed).is_err());
+    }
+}
