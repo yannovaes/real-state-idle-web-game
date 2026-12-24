@@ -1,14 +1,42 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export class WasmGame {
+    free(): void;
+    [Symbol.dispose](): void;
+    actions_json(): string;
+    apply_action_json(action_json: string): string;
+    /**
+     * Reconstrói uma partida em andamento a partir do log salvo no localStorage (F5).
+     */
+    static from_log(seed_hex: string, mode: string, actions_json: string): WasmGame;
+    constructor(seed_hex: string, mode: string);
+    snapshot_json(): string;
+    summary_json(): string;
+}
+
 export function engine_version(): number;
+
+export function replay_json(seed_hex: string, mode: string, actions_json: string): string;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_wasmgame_free: (a: number, b: number) => void;
     readonly engine_version: () => number;
+    readonly replay_json: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly wasmgame_actions_json: (a: number) => [number, number, number, number];
+    readonly wasmgame_apply_action_json: (a: number, b: number, c: number) => [number, number, number, number];
+    readonly wasmgame_from_log: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly wasmgame_new: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly wasmgame_snapshot_json: (a: number) => [number, number, number, number];
+    readonly wasmgame_summary_json: (a: number) => [number, number, number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
+    readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_start: () => void;
 }
 
