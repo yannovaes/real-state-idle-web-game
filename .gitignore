@@ -1,0 +1,22 @@
+cat << 'EOF' > .gitignore
+# Rust
+/target
+
+# SQLite local
+*.db
+*.db-wal
+*.db-shm
+/data
+
+# Segredos / ambiente local
+.env
+.env.local
+.env.*.local
+
+# Frontend
+/web/node_modules
+/web/dist
+
+# SO
+.DS_Store
+EOF

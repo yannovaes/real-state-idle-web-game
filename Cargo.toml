@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/engine",
+    "crates/engine-wasm",
+    "crates/api",
+]
+default-members = [
+    "crates/engine",
+    "crates/api",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
