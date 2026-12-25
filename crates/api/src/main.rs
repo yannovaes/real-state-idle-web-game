@@ -4,8 +4,9 @@ mod db;
 mod error;
 mod leaderboard;
 mod matches;
+mod ratelimit;
 
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 
 use axum::{
     Json, Router,
@@ -22,6 +23,8 @@ pub struct AppState {
     pub cfg: Arc<config::Config>,
     pub db: db::DbHandle,
     pub hash_sem: Arc<Semaphore>,
+    pub replay_sem: Arc<Semaphore>,
+    pub rate_limiter: ratelimit::RateLimiter,
 }
 
 #[tokio::main]
@@ -46,6 +49,8 @@ async fn main() {
         cfg: cfg.clone(),
         db,
         hash_sem: Arc::new(Semaphore::new(4)),
+        replay_sem: Arc::new(Semaphore::new(6)),
+        rate_limiter: ratelimit::RateLimiter::new(),
     };
 
     let standard_routes = Router::new()
@@ -68,11 +73,15 @@ async fn main() {
 
     let scores_route = Router::new()
         .route("/api/scores", post(matches::submit_score))
-        .layer(DefaultBodyLimit::max(64 * 1024));
+        .layer(DefaultBodyLimit::max(256 * 1024));
 
     let app = Router::new()
         .merge(standard_routes)
         .merge(scores_route)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            ratelimit::middleware,
+        ))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state);
@@ -86,7 +95,7 @@ async fn main() {
         engine::ENGINE_VERSION
     );
 
-    axum::serve(listener, app)
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await
         .expect("erro no servidor HTTP");

@@ -36,6 +36,20 @@ CREATE INDEX IF NOT EXISTS idx_scores_standard
 CREATE INDEX IF NOT EXISTS idx_scores_daily
     ON scores (challenge_date, final_net_worth DESC, created_at ASC)
     WHERE mode = 'daily';
+
+CREATE INDEX IF NOT EXISTS idx_scores_rush_5m
+    ON scores (final_cycle ASC, final_net_worth DESC, created_at ASC)
+    WHERE mode = 'rush_5m' AND outcome = 'won';
+
+CREATE TABLE IF NOT EXISTS player_seeds (
+    user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    seed_hex       TEXT NOT NULL,
+    match_id       TEXT NOT NULL UNIQUE,
+    mode           TEXT NOT NULL CHECK (mode IN ('standard', 'daily', 'rush_5m')),
+    challenge_date TEXT,
+    created_at     INTEGER NOT NULL,
+    PRIMARY KEY (user_id, seed_hex)
+) STRICT;
 "#;
 
 #[derive(Debug)]
@@ -51,6 +65,16 @@ pub struct UserRecord {
     pub email: Option<String>,
     pub password_hash: Option<String>,
     pub is_guest: bool,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct SeedClaim {
+    pub user_id: String,
+    pub seed_hex: String,
+    pub match_id: String,
+    pub mode: GameMode,
+    pub challenge_date: Option<String>,
     pub created_at: i64,
 }
 
@@ -131,7 +155,7 @@ impl DbHandle {
                      CREATE TABLE scores (
                          id               TEXT PRIMARY KEY,
                          match_id         TEXT NOT NULL UNIQUE,
-                         user_id          TEXT NOT NULL REFERENCES users(id),
+                         user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                          mode             TEXT NOT NULL CHECK (mode IN ('standard', 'daily', 'rush_5m')),
                          challenge_date   TEXT,
                          seed_hex         TEXT NOT NULL,
@@ -149,6 +173,42 @@ impl DbHandle {
                 conn.execute_batch(SCHEMA_SQL)?;
             }
         }
+        // Garante índice único (user_id, seed_hex) em scores, limpando duplicatas legadas de dev se existirem
+        let has_user_seed_idx: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_scores_user_seed')",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0)
+            .unwrap_or(false);
+
+        if !has_user_seed_idx {
+            conn.execute_batch(
+                "BEGIN;
+                 DELETE FROM scores
+                 WHERE id NOT IN (
+                     SELECT id FROM (
+                         SELECT id,
+                                ROW_NUMBER() OVER (
+                                    PARTITION BY user_id, seed_hex
+                                    ORDER BY final_net_worth DESC, created_at ASC, id ASC
+                                ) AS rn
+                         FROM scores
+                     )
+                     WHERE rn = 1
+                 );
+                 CREATE UNIQUE INDEX IF NOT EXISTS idx_scores_user_seed
+                     ON scores (user_id, seed_hex);
+                 INSERT OR IGNORE INTO player_seeds (
+                     user_id, seed_hex, match_id, mode, challenge_date, created_at
+                 )
+                 SELECT user_id, seed_hex, match_id, mode, challenge_date, created_at
+                 FROM scores;
+                 COMMIT;",
+            )?;
+        }
+
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -222,6 +282,36 @@ impl DbHandle {
         .map_err(|e| DbError::Other(e.to_string()))?
     }
 
+    pub async fn claim_seed(&self, claim: SeedClaim) -> Result<(), DbError> {
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let guard = conn.lock().map_err(|_| DbError::Other("mutex_poisoned".into()))?;
+            let mode_str = match claim.mode {
+                GameMode::Standard => "standard",
+                GameMode::Daily => "daily",
+                GameMode::Rush5m => "rush_5m",
+            };
+            guard
+                .execute(
+                    "INSERT INTO player_seeds (
+                        user_id, seed_hex, match_id, mode, challenge_date, created_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        claim.user_id,
+                        claim.seed_hex,
+                        claim.match_id,
+                        mode_str,
+                        claim.challenge_date,
+                        claim.created_at,
+                    ],
+                )
+                .map_err(map_sqlite_err)?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| DbError::Other(e.to_string()))?
+    }
+
     pub async fn insert_score(&self, score: NewScore) -> Result<(), DbError> {
         let conn = self.conn.clone();
         tokio::task::spawn_blocking(move || {
@@ -273,12 +363,21 @@ impl DbHandle {
                 GameMode::Standard => {
                     let mut stmt = guard
                         .prepare(
-                            "SELECT s.id, u.username, u.is_guest, s.final_net_worth,
-                                    s.final_cycle, s.outcome, s.actions_count, s.created_at
-                             FROM scores s
-                             JOIN users u ON u.id = s.user_id
-                             WHERE s.mode = 'standard'
-                             ORDER BY s.final_net_worth DESC, s.created_at ASC
+                            "SELECT id, username, is_guest, final_net_worth,
+                                    final_cycle, outcome, actions_count, created_at
+                             FROM (
+                                 SELECT s.id, u.username, u.is_guest, s.final_net_worth,
+                                        s.final_cycle, s.outcome, s.actions_count, s.created_at,
+                                        ROW_NUMBER() OVER (
+                                            PARTITION BY s.user_id
+                                            ORDER BY s.final_net_worth DESC, s.created_at ASC
+                                        ) AS rn
+                                 FROM scores s
+                                 JOIN users u ON u.id = s.user_id
+                                 WHERE s.mode = 'standard'
+                             )
+                             WHERE rn = 1
+                             ORDER BY final_net_worth DESC, created_at ASC
                              LIMIT ?1",
                         )
                         .map_err(map_sqlite_err)?;
@@ -318,12 +417,21 @@ impl DbHandle {
                     let date = challenge_date.unwrap_or_default();
                     let mut stmt = guard
                         .prepare(
-                            "SELECT s.id, u.username, u.is_guest, s.final_net_worth,
-                                    s.final_cycle, s.outcome, s.actions_count, s.created_at
-                             FROM scores s
-                             JOIN users u ON u.id = s.user_id
-                             WHERE s.mode = 'daily' AND s.challenge_date = ?1
-                             ORDER BY s.final_net_worth DESC, s.created_at ASC
+                            "SELECT id, username, is_guest, final_net_worth,
+                                    final_cycle, outcome, actions_count, created_at
+                             FROM (
+                                 SELECT s.id, u.username, u.is_guest, s.final_net_worth,
+                                        s.final_cycle, s.outcome, s.actions_count, s.created_at,
+                                        ROW_NUMBER() OVER (
+                                            PARTITION BY s.user_id
+                                            ORDER BY s.final_net_worth DESC, s.created_at ASC
+                                        ) AS rn
+                                 FROM scores s
+                                 JOIN users u ON u.id = s.user_id
+                                 WHERE s.mode = 'daily' AND s.challenge_date = ?1
+                             )
+                             WHERE rn = 1
+                             ORDER BY final_net_worth DESC, created_at ASC
                              LIMIT ?2",
                         )
                         .map_err(map_sqlite_err)?;
@@ -362,12 +470,21 @@ impl DbHandle {
                 GameMode::Rush5m => {
                     let mut stmt = guard
                         .prepare(
-                            "SELECT s.id, u.username, u.is_guest, s.final_net_worth,
-                                    s.final_cycle, s.outcome, s.actions_count, s.created_at
-                             FROM scores s
-                             JOIN users u ON u.id = s.user_id
-                             WHERE s.mode = 'rush_5m' AND s.outcome = 'won'
-                             ORDER BY s.final_cycle ASC, s.final_net_worth DESC, s.created_at ASC
+                            "SELECT id, username, is_guest, final_net_worth,
+                                    final_cycle, outcome, actions_count, created_at
+                             FROM (
+                                 SELECT s.id, u.username, u.is_guest, s.final_net_worth,
+                                        s.final_cycle, s.outcome, s.actions_count, s.created_at,
+                                        ROW_NUMBER() OVER (
+                                            PARTITION BY s.user_id
+                                            ORDER BY s.final_cycle ASC, s.final_net_worth DESC, s.created_at ASC
+                                        ) AS rn
+                                 FROM scores s
+                                 JOIN users u ON u.id = s.user_id
+                                 WHERE s.mode = 'rush_5m' AND s.outcome = 'won'
+                             )
+                             WHERE rn = 1
+                             ORDER BY final_cycle ASC, final_net_worth DESC, created_at ASC
                              LIMIT ?1",
                         )
                         .map_err(map_sqlite_err)?;
@@ -426,7 +543,7 @@ fn row_to_user(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserRecord> {
 fn map_sqlite_err(err: rusqlite::Error) -> DbError {
     if let rusqlite::Error::SqliteFailure(sqlite_err, ref msg) = err {
         if sqlite_err.code == ErrorCode::ConstraintViolation
-            && sqlite_err.extended_code.get() == 2067
+            && matches!(sqlite_err.extended_code.get(), 1555 | 2067)
         {
             return DbError::UniqueViolation(msg.clone().unwrap_or_default());
         }
@@ -492,5 +609,118 @@ mod tests {
         assert_eq!(board.len(), 1);
         assert_eq!(board[0].username, "YanDev");
         assert_eq!(board[0].rank, 1);
+
+        // Segunda partida melhor do mesmo usuário substitui a anterior no ranking (sem duplicar)
+        db.insert_score(NewScore {
+            id: "s3".into(),
+            match_id: "m2".into(),
+            user_id: "u1".into(),
+            mode: GameMode::Standard,
+            challenge_date: None,
+            seed_hex: "000000000000002b".into(),
+            final_net_worth: 95_000_000,
+            final_cycle: 40,
+            outcome: "won",
+            actions_count: 60,
+            created_at: 1_700_000_020,
+        })
+        .await
+        .unwrap();
+        let board2 = db.get_leaderboard(GameMode::Standard, None, 10).await.unwrap();
+        assert_eq!(board2.len(), 1);
+        assert_eq!(board2[0].final_net_worth_cents, 95_000_000);
+    }
+}
+
+#[cfg(test)]
+mod seed_lock_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn mesma_seed_bloqueada_por_jogador() {
+        let db = DbHandle::open_in_memory().expect("db em memória");
+        for (id, name) in [("u1", "PlayerA"), ("u2", "PlayerB")] {
+            db.create_user(UserRecord {
+                id: id.into(),
+                username: name.into(),
+                email: None,
+                password_hash: None,
+                is_guest: false,
+                created_at: 1_700_000_000,
+            })
+            .await
+            .unwrap();
+        }
+
+        // PlayerA reserva a seed do dia
+        db.claim_seed(SeedClaim {
+            user_id: "u1".into(),
+            seed_hex: "000000000000cafe".into(),
+            match_id: "m1".into(),
+            mode: GameMode::Daily,
+            challenge_date: Some("2026-12-25".into()),
+            created_at: 1_700_000_001,
+        })
+        .await
+        .unwrap();
+
+        // PlayerA tenta reservar a mesma seed novamente -> bloqueado
+        let dup_claim = db
+            .claim_seed(SeedClaim {
+                user_id: "u1".into(),
+                seed_hex: "000000000000cafe".into(),
+                match_id: "m2".into(),
+                mode: GameMode::Daily,
+                challenge_date: Some("2026-12-25".into()),
+                created_at: 1_700_000_002,
+            })
+            .await;
+        assert!(matches!(dup_claim, Err(DbError::UniqueViolation(_))));
+
+        // PlayerB pode jogar a mesma seed do dia normalmente
+        db.claim_seed(SeedClaim {
+            user_id: "u2".into(),
+            seed_hex: "000000000000cafe".into(),
+            match_id: "m3".into(),
+            mode: GameMode::Daily,
+            challenge_date: Some("2026-12-25".into()),
+            created_at: 1_700_000_003,
+        })
+        .await
+        .unwrap();
+
+        // Também trava no envio de scores para mesma (user_id, seed_hex) com match_id diferente
+        db.insert_score(NewScore {
+            id: "s1".into(),
+            match_id: "m1".into(),
+            user_id: "u1".into(),
+            mode: GameMode::Daily,
+            challenge_date: Some("2026-12-25".into()),
+            seed_hex: "000000000000cafe".into(),
+            final_net_worth: 80_000_000,
+            final_cycle: 40,
+            outcome: "won",
+            actions_count: 50,
+            created_at: 1_700_000_010,
+        })
+        .await
+        .unwrap();
+
+        let dup_score = db
+            .insert_score(NewScore {
+                id: "s2".into(),
+                match_id: "m999".into(),
+                user_id: "u1".into(),
+                mode: GameMode::Daily,
+                challenge_date: Some("2026-12-25".into()),
+                seed_hex: "000000000000cafe".into(),
+                final_net_worth: 99_000_000,
+                final_cycle: 40,
+                outcome: "won",
+                actions_count: 50,
+                created_at: 1_700_000_020,
+            })
+            .await;
+        assert!(matches!(dup_score, Err(DbError::UniqueViolation(_))));
     }
 }

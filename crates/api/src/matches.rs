@@ -1,7 +1,8 @@
 use axum::{Json, extract::State};
 use engine::{Action, ENGINE_VERSION, GameMode, GameStatus, constants::MAX_ACTIONS_RUSH_MATCH};
 use hmac::{Hmac, KeyInit, Mac};
-use jsonwebtoken::{Header, Validation, decode, encode};
+use std::time::Duration;
+use jsonwebtoken::{Algorithm, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use uuid::Uuid;
@@ -9,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     AppState,
     auth::{AuthUser, unix_now_secs},
-    db::{DbError, NewScore},
+    db::{DbError, NewScore, SeedClaim},
     error::ApiError,
 };
 
@@ -62,24 +63,70 @@ pub struct SubmitScoreRes {
     pub stats: engine::state::RunStats,
 }
 
+fn ensure_mode_allowed(mode: GameMode, is_guest: bool) -> Result<(), ApiError> {
+    if is_guest && matches!(mode, GameMode::Daily) {
+        return Err(ApiError::Forbidden("guest_daily_forbidden"));
+    }
+    Ok(())
+}
+
 pub async fn start_match(
     State(state): State<AppState>,
     user: AuthUser,
     Json(req): Json<StartMatchReq>,
 ) -> Result<Json<StartMatchRes>, ApiError> {
-    let match_id = Uuid::new_v4().to_string();
+    ensure_mode_allowed(req.mode, user.is_guest)?;
     let now = unix_now_secs();
-
-    let (seed_u64, challenge_date) = match req.mode {
-        GameMode::Standard | GameMode::Rush5m => (random_seed_u64(), None),
-        GameMode::Daily => {
-            let today = utc_date_from_unix(now);
-            let seed = derive_daily_seed(&state.cfg.daily_secret, &today);
-            (seed, Some(today))
-        }
+    let max_attempts = match req.mode {
+        GameMode::Daily => 1,
+        GameMode::Standard | GameMode::Rush5m => 3,
     };
 
-    let seed_hex = format!("{seed_u64:016x}");
+    let mut claimed: Option<(String, String, Option<String>)> = None;
+
+    for _ in 0..max_attempts {
+        let match_id = Uuid::new_v4().to_string();
+        let (seed_u64, challenge_date) = match req.mode {
+            GameMode::Standard | GameMode::Rush5m => (random_seed_u64(), None),
+            GameMode::Daily => {
+                let today = utc_date_from_unix(now);
+                let seed = derive_daily_seed(&state.cfg.daily_secret, &today);
+                (seed, Some(today))
+            }
+        };
+        let seed_hex = format!("{seed_u64:016x}");
+
+        match state
+            .db
+            .claim_seed(SeedClaim {
+                user_id: user.user_id.clone(),
+                seed_hex: seed_hex.clone(),
+                match_id: match_id.clone(),
+                mode: req.mode,
+                challenge_date: challenge_date.clone(),
+                created_at: now as i64,
+            })
+            .await
+        {
+            Ok(()) => {
+                claimed = Some((match_id, seed_hex, challenge_date));
+                break;
+            }
+            Err(DbError::UniqueViolation(_)) => {
+                if matches!(req.mode, GameMode::Daily) {
+                    return Err(ApiError::Conflict("daily_already_played"));
+                }
+                continue;
+            }
+            Err(DbError::Other(err)) => {
+                tracing::error!("erro ao registrar seed da partida: {err}");
+                return Err(ApiError::Internal);
+            }
+        }
+    }
+
+    let (match_id, seed_hex, challenge_date) =
+        claimed.ok_or(ApiError::Conflict("seed_already_used"))?;
     let claims = MatchClaims {
         sub: user.user_id,
         typ: "match".to_string(),
@@ -122,7 +169,7 @@ pub async fn submit_score(
     let claims = decode::<MatchClaims>(
         &req.match_token,
         &state.cfg.jwt_decoding_key,
-        &Validation::default(),
+        &Validation::new(Algorithm::HS256),
     )
     .map_err(|_| ApiError::Unauthorized("invalid_or_expired_match_token"))?
     .claims;
@@ -136,6 +183,7 @@ pub async fn submit_score(
     if claims.sub != user.user_id {
         return Err(ApiError::Forbidden("match_owner_mismatch"));
     }
+    ensure_mode_allowed(claims.mode, user.is_guest)?;
     if claims.engine_version != ENGINE_VERSION {
         return Err(ApiError::EngineVersionMismatch {
             expected: ENGINE_VERSION,
@@ -147,7 +195,11 @@ pub async fn submit_score(
     let mode = claims.mode;
     let actions = req.actions;
 
-    // Re-simulação autoritativa no servidor (fonte única da verdade)
+    // Re-simulação autoritativa no servidor (limitada por semáforo contra sobrecarga de CPU)
+    let _replay_permit = tokio::time::timeout(Duration::from_secs(5), state.replay_sem.acquire())
+        .await
+        .map_err(|_| ApiError::ServiceUnavailable("server_busy"))?
+        .map_err(|_| ApiError::Internal)?;
     let summary = tokio::task::spawn_blocking(move || engine::replay(seed, mode, &actions))
         .await
         .map_err(|_| ApiError::Internal)?
@@ -184,7 +236,13 @@ pub async fn submit_score(
         })
         .await
         .map_err(|e| match e {
-            DbError::UniqueViolation(_) => ApiError::Conflict("match_already_submitted"),
+            DbError::UniqueViolation(msg) => {
+                if msg.contains("seed_hex") || msg.contains("user_id") {
+                    ApiError::Conflict("seed_already_used")
+                } else {
+                    ApiError::Conflict("match_already_submitted")
+                }
+            }
             DbError::Other(err) => {
                 tracing::error!("erro ao gravar score: {err}");
                 ApiError::Internal
@@ -241,6 +299,17 @@ mod tests {
         assert_eq!(utc_date_from_unix(0), "1970-01-01");
         assert_eq!(utc_date_from_unix(951_782_400), "2000-02-29");
         assert_eq!(utc_date_from_unix(1_798_070_400), "2026-12-24");
+    }
+
+    #[test]
+    fn visitante_bloqueado_no_desafio_diario() {
+        assert!(matches!(
+            ensure_mode_allowed(GameMode::Daily, true),
+            Err(ApiError::Forbidden("guest_daily_forbidden"))
+        ));
+        assert!(ensure_mode_allowed(GameMode::Daily, false).is_ok());
+        assert!(ensure_mode_allowed(GameMode::Standard, true).is_ok());
+        assert!(ensure_mode_allowed(GameMode::Rush5m, true).is_ok());
     }
 
     #[test]

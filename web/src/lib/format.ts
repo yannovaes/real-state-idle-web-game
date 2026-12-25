@@ -58,6 +58,11 @@ export const SEASON_LABELS: Record<Season, string> = {
 };
 
 const ERROR_MESSAGES: Record<string, string> = {
+  guest_daily_forbidden: 'O Desafio Diário exige uma conta cadastrada. Saia do modo Visitante e crie sua conta gratuita para participar.',
+  seed_already_used: 'Esta seed já foi jogada nesta conta e não pode ser reutilizada.',
+  daily_already_played: 'Você já usou sua tentativa oficial do Desafio Diário de hoje. Volte amanhã (UTC) para a nova seed!',
+  server_busy: 'Servidor temporariamente sobrecarregado. Tente novamente em instantes.',
+  rate_limited: 'Muitas requisições em sequência. Aguarde alguns segundos e tente novamente.',
   passwords_do_not_match: 'As senhas informadas não coincidem.',
   invalid_username: 'Usuário deve ter de 3 a 24 caracteres (letras, números, _ ou -).',
   invalid_email: 'Informe um e-mail válido.',

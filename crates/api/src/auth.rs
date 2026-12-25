@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
@@ -6,7 +6,7 @@ use axum::{
     extract::{FromRequestParts, State},
     http::{header, request::Parts},
 };
-use jsonwebtoken::{Header, Validation, decode, encode};
+use jsonwebtoken::{Algorithm, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -31,7 +31,9 @@ pub struct SessionClaims {
 #[derive(Debug, Clone)]
 pub struct AuthUser {
     pub user_id: String,
+    #[allow(dead_code)]
     pub username: String,
+    #[allow(dead_code)]
     pub is_guest: bool,
 }
 
@@ -55,7 +57,7 @@ impl FromRequestParts<AppState> for AuthUser {
         let claims = decode::<SessionClaims>(
             token,
             &state.cfg.jwt_decoding_key,
-            &Validation::default(),
+            &Validation::new(Algorithm::HS256),
         )
         .map_err(|_| ApiError::Unauthorized("invalid_or_expired_token"))?
         .claims;
@@ -202,36 +204,43 @@ pub async fn login(
 }
 
 pub async fn guest(State(state): State<AppState>) -> Result<Json<AuthResponse>, ApiError> {
-    let user_id = Uuid::new_v4().to_string();
-    let short_tag = &user_id[..6];
-    let username = format!("Visitante_{short_tag}");
     let now = unix_now_secs();
+    for _ in 0..5 {
+        let user_id = Uuid::new_v4().to_string();
+        let short_tag = &user_id[..8];
+        let username = format!("Visitante_{short_tag}");
 
-    state
-        .db
-        .create_user(UserRecord {
-            id: user_id.clone(),
-            username: username.clone(),
-            email: None,
-            password_hash: None,
-            is_guest: true,
-            created_at: now as i64,
-        })
-        .await
-        .map_err(|e| {
-            tracing::error!("erro ao criar guest: {e:?}");
-            ApiError::Internal
-        })?;
-
-    let token = issue_session_token(&state, &user_id, &username, true)?;
-    Ok(Json(AuthResponse {
-        token,
-        user: UserPublic {
-            id: user_id,
-            username,
-            is_guest: true,
-        },
-    }))
+        match state
+            .db
+            .create_user(UserRecord {
+                id: user_id.clone(),
+                username: username.clone(),
+                email: None,
+                password_hash: None,
+                is_guest: true,
+                created_at: now as i64,
+            })
+            .await
+        {
+            Ok(()) => {
+                let token = issue_session_token(&state, &user_id, &username, true)?;
+                return Ok(Json(AuthResponse {
+                    token,
+                    user: UserPublic {
+                        id: user_id,
+                        username,
+                        is_guest: true,
+                    },
+                }));
+            }
+            Err(DbError::UniqueViolation(_)) => continue,
+            Err(DbError::Other(err)) => {
+                tracing::error!("erro ao criar guest: {err}");
+                return Err(ApiError::Internal);
+            }
+        }
+    }
+    Err(ApiError::Internal)
 }
 
 pub async fn me(
@@ -273,10 +282,9 @@ fn issue_session_token(
 }
 
 async fn hash_password_bounded(state: &AppState, password: String) -> Result<String, ApiError> {
-    let _permit = state
-        .hash_sem
-        .acquire()
+    let _permit = tokio::time::timeout(Duration::from_secs(5), state.hash_sem.acquire())
         .await
+        .map_err(|_| ApiError::ServiceUnavailable("server_busy"))?
         .map_err(|_| ApiError::Internal)?;
 
     tokio::task::spawn_blocking(move || {
@@ -294,10 +302,9 @@ async fn verify_password_bounded(
     password: String,
     stored_hash: String,
 ) -> Result<bool, ApiError> {
-    let _permit = state
-        .hash_sem
-        .acquire()
+    let _permit = tokio::time::timeout(Duration::from_secs(5), state.hash_sem.acquire())
         .await
+        .map_err(|_| ApiError::ServiceUnavailable("server_busy"))?
         .map_err(|_| ApiError::Internal)?;
 
     tokio::task::spawn_blocking(move || {

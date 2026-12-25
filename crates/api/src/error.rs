@@ -13,6 +13,8 @@ pub enum ApiError {
     Conflict(&'static str),
     EngineVersionMismatch { expected: u32 },
     Unprocessable(&'static str),
+    TooManyRequests(&'static str),
+    ServiceUnavailable(&'static str),
     Internal,
 }
 
@@ -41,6 +43,16 @@ impl IntoResponse for ApiError {
                 .into_response(),
             ApiError::Unprocessable(code) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({ "error": code })),
+            )
+                .into_response(),
+            ApiError::TooManyRequests(code) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": code })),
+            )
+                .into_response(),
+            ApiError::ServiceUnavailable(code) => (
+                StatusCode::SERVICE_UNAVAILABLE,
                 Json(json!({ "error": code })),
             )
                 .into_response(),

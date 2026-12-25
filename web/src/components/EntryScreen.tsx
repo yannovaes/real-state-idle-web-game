@@ -11,6 +11,7 @@ import {
   Flame,
   Landmark,
   Layers,
+  Lock,
   LogOut,
   Play,
   ShieldCheck,
@@ -462,25 +463,55 @@ export function EntryScreen({
                     </p>
                   </button>
 
-                  <button
-                    type="button"
-                    disabled={!wasmReady || startingMatch}
-                    onClick={() => handleStartRanked('daily')}
-                    className="w-full rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-50 px-4 py-3.5 text-left text-amber-100 transition cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-sm flex items-center gap-2 text-amber-300">
-                        <Calendar className="h-4 w-4" />
-                        Desafio Diário
-                      </span>
-                      <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
-                        Seed do Dia
-                      </span>
+                  {user.is_guest ? (
+                    <div className="w-full rounded-xl border border-slate-800 bg-slate-950/75 px-4 py-3.5 text-left space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sm flex items-center gap-2 text-slate-400">
+                          <Lock className="h-4 w-4 text-amber-400/80" />
+                          Desafio Diário
+                        </span>
+                        <span className="rounded bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                          Exige Conta
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        Contas <strong className="text-slate-200">Visitante</strong> não podem
+                        participar do Desafio Diário para preservar a justiça da seed única do dia.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTab('register');
+                          setError(null);
+                          onLogout();
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-200 transition cursor-pointer"
+                      >
+                        <UserPlus className="h-3.5 w-3.5" />
+                        Criar conta gratuita para liberar
+                      </button>
                     </div>
-                    <p className="mt-1 text-xs text-amber-100/75">
-                      Todos os jogadores enfrentam o mesmo mercado e os mesmos eventos hoje.
-                    </p>
-                  </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!wasmReady || startingMatch}
+                      onClick={() => handleStartRanked('daily')}
+                      className="w-full rounded-xl border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-50 px-4 py-3.5 text-left text-amber-100 transition cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-sm flex items-center gap-2 text-amber-300">
+                          <Calendar className="h-4 w-4" />
+                          Desafio Diário
+                        </span>
+                        <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
+                          Seed do Dia
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-amber-100/75">
+                        Todos os jogadores enfrentam o mesmo mercado e os mesmos eventos hoje.
+                      </p>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -523,6 +554,11 @@ export function EntryScreen({
                   <Sparkles className="h-4 w-4" />
                   {busy ? 'Conectando...' : 'Entrar como Visitante (1 clique)'}
                 </button>
+                <p className="-mt-2 text-center text-[11px] text-slate-400">
+                  Visitantes jogam Padrão e Corrida 5M • O{' '}
+                  <span className="text-amber-300 font-medium">Desafio Diário</span> exige conta
+                  cadastrada.
+                </p>
 
                 <div className="relative flex items-center">
                   <div className="flex-1 border-t border-slate-800" />
