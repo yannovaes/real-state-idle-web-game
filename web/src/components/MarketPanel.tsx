@@ -13,6 +13,7 @@ interface MarketPanelProps {
   cycle: number;
   cashCents: number;
   availableCreditCents: number;
+  creditTight: boolean;
   isActive: boolean;
   offers: MarketOffer[];
   cities: CityView[];
@@ -30,12 +31,19 @@ export function MarketPanel({
   cycle,
   cashCents,
   availableCreditCents,
+  creditTight,
   isActive,
   offers,
   cities,
   onAction,
-  onRequestCredit,
 }: MarketPanelProps) {
+  const handleFinanceAndBuy = (offerIndex: number, shortfall: number) => {
+    const borrowed = onAction({ type: 'borrow', amount_cents: shortfall });
+    if (borrowed) {
+      onAction({ type: 'buy', offer_index: offerIndex });
+    }
+  };
+
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -46,12 +54,12 @@ export function MarketPanel({
               Feirão Inicial
             </span>
           )}
-          <span>Condição 100% e já alugados na compra.</span>
+          <span>Imóveis comprados já chegam em 100% de condição e alugados.</span>
         </div>
         <span className="text-xs text-slate-400">
-          Poder de compra:{' '}
+          Poder de compra total:{' '}
           <strong className="text-white">{formatBRL(cashCents + availableCreditCents)}</strong>{' '}
-          <span className="text-sky-300">(c/ crédito)</span>
+          <span className="text-sky-300">(caixa + crédito)</span>
         </span>
       </div>
 
@@ -71,6 +79,10 @@ export function MarketPanel({
                   10_000,
               )
             : 0;
+          const estIptu = city?.estimated_iptu_cents ?? 0;
+          const netReturnCents = estRent - estIptu;
+          const netYieldBps =
+            offer.price_cents > 0 ? Math.round((netReturnCents * 10_000) / offer.price_cents) : 0;
 
           return (
             <article
@@ -81,7 +93,7 @@ export function MarketPanel({
                   : 'border-slate-800 bg-slate-950/75 hover:border-slate-700'
               }`}
             >
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="text-sm font-bold text-white">
@@ -90,6 +102,7 @@ export function MarketPanel({
                     <p className="text-xs text-slate-400">{CITY_LABELS[offer.city]}</p>
                   </div>
                   <span
+                    title="Fit demográfico: define o multiplicador de aluguel e a liquidez deste tipo de imóvel nesta cidade."
                     className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-bold ${FIT_BADGE[offer.fit_tier]}`}
                   >
                     {FIT_TIER_LABELS[offer.fit_tier]} ({formatMultiplierBps(offer.fit_bps)})
@@ -100,10 +113,11 @@ export function MarketPanel({
                   <div>
                     <p className="text-lg font-bold text-white">{formatBRL(offer.price_cents)}</p>
                     <p className="text-[11px] text-slate-400">
-                      Real: {formatBRL(offer.market_value_cents)}
+                      Valor de mercado: {formatBRL(offer.market_value_cents)}
                     </p>
                   </div>
                   <span
+                    title="Diferença entre o preço pedido na oferta e o valor atual de mercado"
                     className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
                       isBargain
                         ? 'bg-emerald-500/15 text-emerald-300'
@@ -113,21 +127,30 @@ export function MarketPanel({
                     }`}
                   >
                     <Tag className="h-3 w-3" />
-                    {formatPercentBps(offer.spread_bps, true)}
-                    {isBargain ? ' Barganha' : isOverpriced ? ' Ágio' : ''}
+                    {formatPercentBps(offer.spread_bps, true)}{' '}
+                    {isBargain ? 'desconto' : isOverpriced ? 'acima' : 'mercado'}
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-slate-800/80 pt-2">
-                  <span>
-                    Aluguel est.: <strong className="text-emerald-300">{formatBRL(estRent)}/trim</strong>
-                  </span>
-                  {city && (
+                <div className="rounded-lg border border-slate-800/80 bg-slate-900/80 px-2.5 py-2 space-y-0.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400">Retorno líquido / trim</span>
+                    <strong
+                      className={netReturnCents >= 0 ? 'text-emerald-300' : 'text-rose-300'}
+                    >
+                      {netReturnCents >= 0 ? '+' : ''}
+                      {formatBRL(netReturnCents)}{' '}
+                      <span className="text-[11px] font-semibold text-emerald-400/80">
+                        ({formatPercentBps(netYieldBps)})
+                      </span>
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-500">
                     <span>
-                      Preço cidade:{' '}
-                      <strong className="text-slate-200">{formatMultiplierBps(city.price_mult_bps)}</strong>
+                      Aluguel {formatBRL(estRent)} − IPTU {formatBRL(estIptu)}
                     </span>
-                  )}
+                    {city && <span>Desgaste -{city.wear_per_cycle}%/trim</span>}
+                  </div>
                 </div>
               </div>
 
@@ -143,17 +166,21 @@ export function MarketPanel({
                   onClick={() => onAction({ type: 'buy', offer_index: offer.index })}
                   className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 py-2 text-xs font-bold text-slate-950 transition cursor-pointer disabled:cursor-not-allowed"
                 >
-                  Comprar por {formatBRL(offer.price_cents)}
+                  Comprar à vista ({formatBRL(offer.price_cents)})
                 </button>
               ) : creditCovers ? (
                 <button
                   type="button"
                   disabled={!isActive}
-                  onClick={() => onRequestCredit(shortfall)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-40 py-2 text-xs font-bold text-sky-200 transition cursor-pointer"
+                  onClick={() => handleFinanceAndBuy(offer.index, shortfall)}
+                  title={`Toma ${formatBRL(shortfall)} no banco a ${creditTight ? '2,8%' : '1,4%'}/trim e conclui a compra em 1 clique`}
+                  className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-40 py-2 px-2 text-xs font-bold text-sky-200 transition cursor-pointer"
                 >
-                  <Landmark className="h-3.5 w-3.5" />
-                  Usar crédito (+{formatBRL(shortfall)})
+                  <Landmark className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Financiar e Comprar (+{formatBRL(shortfall)} dívida •{' '}
+                    {creditTight ? '2,8%' : '1,4%'}/t)
+                  </span>
                 </button>
               ) : (
                 <button
@@ -161,7 +188,7 @@ export function MarketPanel({
                   disabled
                   className="w-full rounded-lg bg-slate-800 text-slate-500 py-2 text-xs font-bold cursor-not-allowed"
                 >
-                  Faltam {formatBRL(shortfall)}
+                  Sem limite — faltam {formatBRL(shortfall - availableCreditCents)}
                 </button>
               )}
             </article>

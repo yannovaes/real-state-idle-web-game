@@ -5,7 +5,7 @@ use crate::constants::{
     INITIAL_CASH_CENTS, LAST_FORECAST_CYCLE, MASS_DEFAULT_PROP_CHANCE_BPS,
     RUMOR_PRICING_BPS, RUSH_MAX_CYCLES, RUSH_TARGET_NET_WORTH_CENTS, SURPRISE_SPECS, SurpriseKind,
     TENANT_LEAVE_CHANCE_BPS, TOTAL_CYCLES, fit_bps, fit_tier, forecast_spec,
-    forecast_weight_for_cycle, reoccupy_chance_bps, sale_offer_chance_bps,
+    forecast_weight_for_cycle, reoccupy_chance_bps, spontaneous_offer_chance_bps,
     seasonal_rent_delta_bps, surprise_chance_bps,
 };
 use crate::market::{generate_market_offers, generate_sale_offer_cents};
@@ -13,7 +13,7 @@ use crate::prng::Rng;
 use crate::state::{
     Action, ActiveEffect, CityState, CycleEvent, EventCategory, Forecast, GameError, GameMode,
     GameState, GameStatus, HistoryPoint, MarketOffer, Property, PropertyStatus, RunStats,
-    RunSummary, SaleMode,
+    RunSummary,
 };
 use crate::valuation::{
     cash_inflation_loss_cents, clamp_iptu_multiplier_bps, clamp_multiplier_bps, cycle_iptu_cents, cycle_rent_cents,
@@ -127,7 +127,7 @@ impl GameState {
                 prop_id,
                 target_condition,
             } => self.do_renovate(prop_id, target_condition),
-            Action::SetSaleMode { prop_id, mode } => self.do_set_sale_mode(prop_id, mode),
+            Action::Liquidate { prop_id } => self.do_liquidate(prop_id),
             Action::RespondOffer { prop_id, accept } => self.do_respond_offer(prop_id, accept),
             Action::Borrow { amount_cents } => self.do_borrow(amount_cents),
             Action::Repay { amount_cents } => self.do_repay(amount_cents),
@@ -172,7 +172,6 @@ impl GameState {
             purchase_price_cents: offer.price_cents,
             condition: 100,
             status: PropertyStatus::Rented,
-            sale_mode: SaleMode::None,
             pending_offer_price_cents: None,
             acquired_cycle: self.cycle,
         });
@@ -207,23 +206,34 @@ impl GameState {
         Ok(())
     }
 
-    fn do_set_sale_mode(&mut self, prop_id: u32, mode: SaleMode) -> Result<(), GameError> {
-        let prop = self
+    fn do_liquidate(&mut self, prop_id: u32) -> Result<(), GameError> {
+        let prop_idx = self
             .properties
-            .iter_mut()
-            .find(|p| p.id == prop_id)
+            .iter()
+            .position(|p| p.id == prop_id)
             .ok_or(GameError::PropertyNotFound)?;
 
-        if prop.sale_mode == mode {
-            return Ok(());
-        }
-
-        prop.sale_mode = mode;
-        prop.pending_offer_price_cents = None;
-        prop.status = match mode {
-            SaleMode::None => PropertyStatus::Vacant,
-            SaleMode::Normal | SaleMode::FireSale => PropertyStatus::ForSale,
-        };
+        let prop = self.properties.remove(prop_idx);
+        let market_val = property_market_value_cents(
+            prop.city,
+            self.cities[prop.city.index()].price_mult_bps,
+            prop.condition,
+        );
+        let proceeds = forced_auction_net_cents(market_val);
+        self.cash_cents += proceeds;
+        self.stats.properties_sold += 1;
+        self.last_cycle_events.push(CycleEvent {
+            cycle: self.cycle,
+            category: EventCategory::Market,
+            city: Some(prop.city),
+            prop_id: Some(prop.id),
+            amount_cents: proceeds,
+            description: format!(
+                "{} liquidado imediatamente (-25% deságio + 5% corretagem)",
+                prop.prop_type.display_name()
+            ),
+        });
+        self.recompute_net_worth(false);
         Ok(())
     }
 
@@ -324,9 +334,6 @@ impl GameState {
             let wear = city.spec().wear_per_cycle;
             self.properties[idx].condition = self.properties[idx].condition.saturating_sub(wear);
 
-            if self.properties[idx].status == PropertyStatus::ForSale {
-                continue;
-            }
 
             let prop_id = self.properties[idx].id;
             if defaulted_ids.contains(&prop_id) {
@@ -402,7 +409,6 @@ impl GameState {
                         self.properties[idx].status = PropertyStatus::Rented;
                     }
                 }
-                PropertyStatus::ForSale => {}
             }
         }
 
@@ -512,23 +518,28 @@ impl GameState {
 
         self.record_history();
 
-        // 7. Liquidez: sorteia compradores para imóveis à venda (próximo ciclo).
+        // 7. Liquidez: sorteia propostas espontâneas de compra para cada imóvel (próximo ciclo).
         for idx in 0..self.properties.len() {
-            if self.properties[idx].status != PropertyStatus::ForSale {
-                continue;
-            }
-            let fire_sale = self.properties[idx].sale_mode == SaleMode::FireSale;
-            let tier = fit_tier(self.properties[idx].city, self.properties[idx].prop_type);
-            if rng.chance_bps(sale_offer_chance_bps(tier, fire_sale)) {
-                let price_mult = self.cities[self.properties[idx].city.index()].price_mult_bps;
-                let offer = generate_sale_offer_cents(
-                    &mut rng,
-                    self.properties[idx].city,
-                    price_mult,
-                    self.properties[idx].condition,
-                    fire_sale,
-                );
+            self.properties[idx].pending_offer_price_cents = None;
+            let city = self.properties[idx].city;
+            let prop_type = self.properties[idx].prop_type;
+            let condition = self.properties[idx].condition;
+            let price_mult = self.cities[city.index()].price_mult_bps;
+            let tier = fit_tier(city, prop_type);
+            if rng.chance_bps(spontaneous_offer_chance_bps(tier, condition, price_mult)) {
+                let offer = generate_sale_offer_cents(&mut rng, city, price_mult, condition);
                 self.properties[idx].pending_offer_price_cents = Some(offer);
+                self.last_cycle_events.push(CycleEvent {
+                    cycle: self.cycle,
+                    category: EventCategory::Market,
+                    city: Some(city),
+                    prop_id: Some(self.properties[idx].id),
+                    amount_cents: offer,
+                    description: format!(
+                        "Proposta espontânea de compra recebida para {}",
+                        prop_type.display_name()
+                    ),
+                });
             }
         }
 

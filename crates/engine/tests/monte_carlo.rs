@@ -1,6 +1,6 @@
 use engine::constants::{BRL, FitTier, ForecastKind, INITIAL_CASH_CENTS};
 use engine::replay;
-use engine::state::{Action, GameMode, GameState, GameStatus, PropertyStatus, SaleMode};
+use engine::state::{Action, GameMode, GameState, GameStatus};
 use engine::valuation::{renovation_cost_cents, sale_net_proceeds_cents};
 
 fn run_diversified_passive(seed: u64) -> (GameState, Vec<Action>) {
@@ -90,36 +90,11 @@ fn run_diversified_active(seed: u64) -> (GameState, Vec<Action>) {
             actions.push(act);
         }
 
-        // 2. Lista à venda (Normal) imóveis em cidades supervalorizadas (>= 1,28x)
-        let sale_updates: Vec<(u32, SaleMode, SaleMode)> = state
-            .properties
-            .iter()
-            .map(|p| {
-                let mult = state.cities[p.city.index()].price_mult_bps;
-                let target = if mult >= 12_800 && state.cycle <= 36 {
-                    SaleMode::Normal
-                } else {
-                    SaleMode::None
-                };
-                (p.id, p.sale_mode, target)
-            })
-            .collect();
-        for (id, cur, target) in sale_updates {
-            if cur != target {
-                let act = Action::SetSaleMode {
-                    prop_id: id,
-                    mode: target,
-                };
-                state.apply_action(act).unwrap();
-                actions.push(act);
-            }
-        }
-
         // 3. Reforma antes de entrar na faixa de multa fiscal (<= 60)
         let to_renovate: Vec<(u32, engine::constants::CityId, u8)> = state
             .properties
             .iter()
-            .filter(|p| p.status != PropertyStatus::ForSale && p.condition <= 62)
+            .filter(|p| p.condition <= 62)
             .map(|p| (p.id, p.city, p.condition))
             .collect();
         for (id, city, cond) in to_renovate {
@@ -212,36 +187,11 @@ fn run_leveraged_speculator(seed: u64) -> (GameState, Vec<Action>) {
             }
         }
 
-        // 3. Coloca à venda na alta (>= 1,22x) ou para desalavancar no aperto monetário
-        let sale_updates: Vec<(u32, SaleMode, SaleMode)> = state
-            .properties
-            .iter()
-            .map(|p| {
-                let mult = state.cities[p.city.index()].price_mult_bps;
-                let target = if mult >= 12_200 && state.cycle <= 37 {
-                    SaleMode::Normal
-                } else {
-                    SaleMode::None
-                };
-                (p.id, p.sale_mode, target)
-            })
-            .collect();
-        for (id, cur, target) in sale_updates {
-            if cur != target {
-                let act = Action::SetSaleMode {
-                    prop_id: id,
-                    mode: target,
-                };
-                state.apply_action(act).unwrap();
-                actions.push(act);
-            }
-        }
-
         // 4. Reforma antes de entrar em risco de processo (<= 52)
         let to_renovate: Vec<(u32, engine::constants::CityId, u8)> = state
             .properties
             .iter()
-            .filter(|p| p.status != PropertyStatus::ForSale && p.condition <= 52)
+            .filter(|p| p.condition <= 52)
             .map(|p| (p.id, p.city, p.condition))
             .collect();
         for (id, city, cond) in to_renovate {

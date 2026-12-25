@@ -1,5 +1,5 @@
 use crate::constants::{
-    CITY_COUNT, CYCLE_1_MIN_IDEAL, CityId, FIRE_SALE_MAX_DELTA_BPS, FIRE_SALE_MIN_DELTA_BPS,
+    CITY_COUNT, CYCLE_1_MIN_IDEAL, CityId,
     FitTier, MARKET_IDEAL_CHANCE_BPS, MARKET_MAX_OFFERS, MARKET_MEDIUM_CHANCE_BPS,
     MARKET_MIN_OFFERS, PRICE_SPREAD_HALF_BPS, PROPERTY_TYPE_COUNT, PropertyType, fit_bps, fit_tier,
 };
@@ -138,19 +138,15 @@ fn pick_type_for_tier(rng: &mut Rng, city: CityId, tier: FitTier) -> PropertyTyp
     candidates[chosen]
 }
 
-/// Gera uma oferta de compra para um imóvel listado à venda pelo jogador.
+/// Gera uma proposta espontânea de compra para um imóvel da carteira.
+/// Compradores espontâneos oferecem entre -5% e +15% sobre o valor de mercado atual.
 pub fn generate_sale_offer_cents(
     rng: &mut Rng,
     city: CityId,
     price_mult_bps: i64,
     condition: u8,
-    fire_sale: bool,
 ) -> i64 {
     let market_val = property_market_value_cents(city, price_mult_bps, condition);
-    let spread = if fire_sale {
-        rng.triangular_bps(FIRE_SALE_MIN_DELTA_BPS, FIRE_SALE_MAX_DELTA_BPS)
-    } else {
-        rng.triangular_bps(-PRICE_SPREAD_HALF_BPS, PRICE_SPREAD_HALF_BPS)
-    };
+    let spread = rng.triangular_bps(-500, 1_500);
     apply_spread_cents(market_val, spread)
 }

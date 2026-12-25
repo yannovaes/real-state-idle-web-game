@@ -210,6 +210,7 @@ export function Dashboard({
                 cycle={snapshot.cycle}
                 cashCents={snapshot.cash_cents}
                 availableCreditCents={availableCredit}
+                creditTight={snapshot.credit_tight}
                 isActive={isActive}
                 offers={snapshot.offers}
                 cities={snapshot.cities}

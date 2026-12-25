@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Check,
   CheckSquare,
+  Flame,
   Hammer,
   LayoutGrid,
   List,
@@ -14,7 +15,7 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { Action, CityView, FitTier, PropertyStatus, PropertyView, SaleMode } from '../lib/engine';
+import type { Action, CityView, FitTier, PropertyStatus, PropertyView } from '../lib/engine';
 import {
   CITY_LABELS,
   FIT_TIER_LABELS,
@@ -41,7 +42,6 @@ const FIT_BADGE: Record<FitTier, string> = {
 const STATUS_LABEL: Record<PropertyStatus, { text: string; cls: string }> = {
   rented: { text: 'Alugado', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
   vacant: { text: 'Vago', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-  for_sale: { text: 'À Venda', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
 };
 
 function conditionBarColor(cond: number): string {
@@ -81,6 +81,7 @@ export function PortfolioPanel({
   const [compactMode, setCompactMode] = useState<boolean>(false);
   const [openRenoPropId, setOpenRenoPropId] = useState<number | null>(null);
   const [customTarget, setCustomTarget] = useState<number>(100);
+  const [confirmLiquidateId, setConfirmLiquidateId] = useState<number | null>(null);
 
   // Estado da Reforma em Lote
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -170,6 +171,14 @@ export function PortfolioPanel({
     setOpenRenoPropId(prop.id);
   };
 
+  const handleLiquidate = (propId: number) => {
+    const ok = onAction({ type: 'liquidate', prop_id: propId });
+    if (ok) {
+      setConfirmLiquidateId(null);
+      setOpenRenoPropId((cur) => (cur === propId ? null : cur));
+    }
+  };
+
   return (
     <div className="space-y-3">
       {/* Barra superior: Reforma em Lote + Alternador Compacto/Detalhado */}
@@ -183,7 +192,7 @@ export function PortfolioPanel({
               <>
                 <Hammer className="h-4 w-4 text-emerald-400 shrink-0" />
                 <span className="text-xs font-bold text-white mr-1">
-                  Lote ({activeSelectedIds.length}/{renovatableProps.length})
+                  Reforma em Lote ({activeSelectedIds.length}/{renovatableProps.length})
                 </span>
                 <button
                   type="button"
@@ -232,7 +241,7 @@ export function PortfolioPanel({
               </>
             ) : (
               <span className="text-xs text-emerald-300 font-medium">
-                Todos os imóveis estão em 100%
+                Todos os imóveis estão em 100% de condição
               </span>
             )}
           </div>
@@ -416,10 +425,7 @@ export function PortfolioPanel({
             pendingNet !== null ? pendingNet - prop.purchase_price_cents : null;
 
           const isHighlighted = highlightedPropId === prop.id;
-
-          const setSaleMode = (mode: SaleMode) => {
-            onAction({ type: 'set_sale_mode', prop_id: prop.id, mode });
-          };
+          const isConfirmingLiquidate = confirmLiquidateId === prop.id;
 
           const applyRenovation = (target: number) => {
             const ok = onAction({
@@ -447,16 +453,16 @@ export function PortfolioPanel({
               <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5">
                   <p className="text-xs font-bold text-sky-200">
-                    Proposta: {formatBRL(pendingGross)} (líquido após 5%:{' '}
+                    Proposta espontânea: {formatBRL(pendingGross)} (líquido após 5% corretagem:{' '}
                     <span className="text-white">{formatBRL(pendingNet)}</span>)
                   </p>
                   <p className="text-[11px] text-sky-200/80">
-                    vs compra:{' '}
+                    Resultado vs preço pago:{' '}
                     <strong className={pendingProfit >= 0 ? 'text-emerald-300' : 'text-rose-300'}>
                       {pendingProfit >= 0 ? '+' : ''}
                       {formatBRL(pendingProfit)}
                     </strong>{' '}
-                    • Expira ao avançar.
+                    • Válida somente neste trimestre.
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -469,7 +475,7 @@ export function PortfolioPanel({
                     className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition cursor-pointer"
                   >
                     <Check className="h-3.5 w-3.5" />
-                    Aceitar
+                    Vender ({formatBRL(pendingNet)})
                   </button>
                   <button
                     type="button"
@@ -485,6 +491,40 @@ export function PortfolioPanel({
                 </div>
               </div>
             ) : null;
+
+          const liquidateControl = isConfirmingLiquidate ? (
+            <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-950/50 px-2 py-1 text-[11px]">
+              <span className="text-rose-200 font-semibold">
+                Liquidar agora por {formatBRL(prop.liquidate_net_cents)}?
+              </span>
+              <button
+                type="button"
+                disabled={!isActive}
+                onClick={() => handleLiquidate(prop.id)}
+                className="rounded bg-rose-500 hover:bg-rose-400 px-2 py-0.5 font-bold text-slate-950 cursor-pointer"
+              >
+                Confirmar
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmLiquidateId(null)}
+                className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300 hover:text-white cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={!isActive}
+              onClick={() => setConfirmLiquidateId(prop.id)}
+              title="Venda imediata no mesmo cálculo do leilão judicial: -25% de deságio + 5% de corretagem (71,25% do valor de mercado)"
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-40 px-2.5 py-1 text-[11px] font-semibold text-rose-200 transition cursor-pointer disabled:cursor-not-allowed"
+            >
+              <Flame className="h-3 w-3 text-rose-400" />
+              Liquidar ({formatBRL(prop.liquidate_net_cents)})
+            </button>
+          );
 
           const customDrawer = isCustomOpen ? (
             <div className="rounded-xl border border-sky-500/35 bg-slate-900/95 p-3 space-y-2.5">
@@ -636,6 +676,7 @@ export function PortfolioPanel({
                     </span>
                     <span className="text-slate-400">• {CITY_LABELS[prop.city]}</span>
                     <span
+                      title="Fit demográfico"
                       className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${FIT_BADGE[prop.fit_tier]}`}
                     >
                       {FIT_TIER_LABELS[prop.fit_tier]}
@@ -643,13 +684,13 @@ export function PortfolioPanel({
                     <span
                       className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${statusInfo.cls}`}
                     >
-                      {prop.sale_mode === 'fire_sale' ? 'Liq.' : statusInfo.text}
+                      {statusInfo.text}
                     </span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2.5">
                     <span
-                      title="Retorno líquido (Aluguel - IPTU)"
+                      title={`Retorno líquido por trimestre (Aluguel ${formatBRL(prop.estimated_rent_cents)} − IPTU ${formatBRL(prop.estimated_iptu_cents)})`}
                       className={`font-bold ${
                         netTrimCents >= 0 ? 'text-emerald-300' : 'text-rose-300'
                       }`}
@@ -659,7 +700,7 @@ export function PortfolioPanel({
                     </span>
 
                     <span
-                      title={`Valor de mercado: ${formatBRL(prop.market_value_cents)}`}
+                      title={`Valor atual de mercado: ${formatBRL(prop.market_value_cents)} (pago ${formatBRL(prop.purchase_price_cents)})`}
                       className={`text-[11px] font-semibold ${
                         marketGainCents >= 0 ? 'text-emerald-400' : 'text-rose-400'
                       }`}
@@ -668,6 +709,7 @@ export function PortfolioPanel({
                     </span>
 
                     <span
+                      title={`Condição física: ${prop.condition}% (${conditionZoneLabel(prop.condition)})`}
                       className={`inline-flex items-center gap-1 font-bold ${conditionTextColor(prop.condition)}`}
                     >
                       {prop.lawsuit_prob_bps > 0 && (
@@ -703,18 +745,7 @@ export function PortfolioPanel({
                           ±%
                         </button>
                       )}
-                      <button
-                        type="button"
-                        disabled={!isActive}
-                        onClick={() => setSaleMode(prop.sale_mode === 'none' ? 'normal' : 'none')}
-                        className={`rounded-md border px-2 py-1 text-[11px] font-semibold cursor-pointer ${
-                          prop.sale_mode !== 'none'
-                            ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                            : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {prop.sale_mode === 'none' ? 'Vender' : 'Alugar'}
-                      </button>
+                      {liquidateControl}
                     </div>
                   </div>
                 </div>
@@ -723,7 +754,7 @@ export function PortfolioPanel({
             );
           }
 
-          /* ==================== MODO DETALHADO (ENXUTO) ==================== */
+          /* ==================== MODO DETALHADO (ENXUTO E EXPLÍCITO) ==================== */
           return (
             <article
               id={`prop-${prop.id}`}
@@ -767,13 +798,18 @@ export function PortfolioPanel({
                       <span className="text-xs text-slate-400">• {CITY_LABELS[prop.city]}</span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Pago {formatBRL(prop.purchase_price_cents)} no T{prop.acquired_cycle}
+                      Comprado no T{prop.acquired_cycle} por {formatBRL(prop.purchase_price_cents)}{' '}
+                      •{' '}
+                      <span title="Probabilidade por trimestre de receber uma proposta espontânea de compra (influenciada por Fit, Condição e preço da cidade)">
+                        Chance de oferta: <strong className="text-slate-300">{formatPercentBps(prop.offer_chance_bps)}/trim</strong>
+                      </span>
                     </p>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span
+                    title="Fit demográfico: influencia o aluguel e a chance de propostas espontâneas"
                     className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${FIT_BADGE[prop.fit_tier]}`}
                   >
                     {FIT_TIER_LABELS[prop.fit_tier]}
@@ -781,26 +817,31 @@ export function PortfolioPanel({
                   <span
                     className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusInfo.cls}`}
                   >
-                    {prop.sale_mode === 'fire_sale' ? 'Liquidação' : statusInfo.text}
+                    {statusInfo.text}
                   </span>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-lg bg-slate-900/80 border border-slate-800/80 p-2.5 text-xs">
                 <div>
-                  <p className="text-[10px] text-slate-500">Retorno Líq. / Trim</p>
+                  <p className="text-[10px] text-slate-500">Retorno Líquido / Trim</p>
                   <p
                     className={`font-bold ${
                       netTrimCents >= 0 ? 'text-emerald-300' : 'text-rose-300'
                     }`}
                   >
                     {netTrimCents >= 0 ? '+' : ''}
-                    {formatBRL(netTrimCents)}
+                    {formatBRL(netTrimCents)}{' '}
+                    {prop.status === 'rented' && (
+                      <span className="text-[10px] font-normal text-emerald-400/80">
+                        ({formatPercentBps(netYieldBps)})
+                      </span>
+                    )}
                   </p>
                   <p className="text-[10px] text-slate-500">
                     {prop.status === 'rented'
-                      ? `${formatPercentBps(netYieldBps)}/trim já s/ IPTU`
-                      : `Pot. +${formatBRL(potentialNetTrimCents)}`}
+                      ? `Aluguel ${formatBRL(prop.estimated_rent_cents)} − IPTU ${formatBRL(prop.estimated_iptu_cents)}`
+                      : `Vago • IPTU −${formatBRL(prop.estimated_iptu_cents)} (pot. +${formatBRL(potentialNetTrimCents)})`}
                   </p>
                 </div>
 
@@ -817,13 +858,13 @@ export function PortfolioPanel({
                     ) : (
                       <ArrowDownRight className="h-3 w-3" />
                     )}
-                    {formatPercentBps(marketGainBps, true)}
+                    {formatPercentBps(marketGainBps, true)} vs compra
                   </p>
                 </div>
 
                 <div className="col-span-2 sm:col-span-1">
                   <div className="flex items-center justify-between text-[10px] text-slate-500">
-                    <span>Condição</span>
+                    <span>Condição física</span>
                     <span className={conditionTextColor(prop.condition)}>
                       {conditionZoneLabel(prop.condition)}
                     </span>
@@ -832,7 +873,7 @@ export function PortfolioPanel({
                     {prop.condition}%{' '}
                     {city && (
                       <span className="text-[10px] font-normal text-slate-500">
-                        (-{city.wear_per_cycle}/t)
+                        (desgaste -{city.wear_per_cycle}%/t)
                       </span>
                     )}
                   </p>
@@ -896,48 +937,7 @@ export function PortfolioPanel({
                   )}
                 </div>
 
-                <div
-                  role="group"
-                  aria-label="Modo de venda"
-                  className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-[11px]"
-                >
-                  <button
-                    type="button"
-                    disabled={!isActive}
-                    onClick={() => setSaleMode('none')}
-                    className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
-                      prop.sale_mode === 'none'
-                        ? 'bg-slate-700 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    Alugar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!isActive}
-                    onClick={() => setSaleMode('normal')}
-                    className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
-                      prop.sale_mode === 'normal'
-                        ? 'bg-sky-500 text-slate-950'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    Vender ({formatPercentBps(prop.sale_offer_chance_normal_bps)})
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!isActive}
-                    onClick={() => setSaleMode('fire_sale')}
-                    className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
-                      prop.sale_mode === 'fire_sale'
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    Liquidar ({formatPercentBps(prop.sale_offer_chance_fire_bps)})
-                  </button>
-                </div>
+                {liquidateControl}
               </div>
 
               {customDrawer}

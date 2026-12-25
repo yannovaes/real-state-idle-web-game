@@ -11,14 +11,13 @@ export type PropertyType =
   | 'chacara_galpao'
   | 'flat_veraneio';
 export type FitTier = 'ideal' | 'medium' | 'bad';
-export type PropertyStatus = 'rented' | 'vacant' | 'for_sale';
-export type SaleMode = 'none' | 'normal' | 'fire_sale';
+export type PropertyStatus = 'rented' | 'vacant';
 export type Reliability = 'rumor' | 'trend' | 'alert';
 
 export type Action =
   | { type: 'buy'; offer_index: number }
   | { type: 'renovate'; prop_id: number; target_condition: number }
-  | { type: 'set_sale_mode'; prop_id: number; mode: SaleMode }
+  | { type: 'liquidate'; prop_id: number }
   | { type: 'respond_offer'; prop_id: number; accept: boolean }
   | { type: 'borrow'; amount_cents: number }
   | { type: 'repay'; amount_cents: number }
@@ -36,6 +35,7 @@ export interface CityView {
   seasonal_rent_delta_bps: number;
   vacancy_extra_bps: number;
   wear_per_cycle: number;
+  estimated_iptu_cents: number;
 }
 
 export interface MarketOffer {
@@ -60,7 +60,6 @@ export interface PropertyView {
   market_value_cents: number;
   condition: number;
   status: PropertyStatus;
-  sale_mode: SaleMode;
   pending_offer_price_cents: number | null;
   acquired_cycle: number;
   renovate_to_100_cost_cents: number;
@@ -68,8 +67,8 @@ export interface PropertyView {
   lawsuit_penalty_cents: number;
   estimated_rent_cents: number;
   estimated_iptu_cents: number;
-  sale_offer_chance_normal_bps: number;
-  sale_offer_chance_fire_bps: number;
+  offer_chance_bps: number;
+  liquidate_net_cents: number;
 }
 
 export interface ForecastView {

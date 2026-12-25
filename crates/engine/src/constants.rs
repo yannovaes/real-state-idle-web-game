@@ -248,15 +248,29 @@ pub const fn reoccupy_chance_bps(tier: FitTier) -> i64 {
     }
 }
 
-pub const fn sale_offer_chance_bps(tier: FitTier, fire_sale: bool) -> i64 {
-    match (tier, fire_sale) {
-        (FitTier::Ideal, false) => 6_000,  // 60%
-        (FitTier::Medium, false) => 3_500, // 35%
-        (FitTier::Bad, false) => 1_500,    // 15%
-        (FitTier::Ideal, true) => 8_500,   // 85%
-        (FitTier::Medium, true) => 6_000,  // 60%
-        (FitTier::Bad, true) => 3_500,     // 35%
-    }
+/// Probabilidade trimestral (bps) de receber proposta espontânea de compra.
+/// Influenciada por Fit demográfico, condição física e aquecimento de preço da cidade.
+pub fn spontaneous_offer_chance_bps(tier: FitTier, condition: u8, price_mult_bps: i64) -> i64 {
+    let base = match tier {
+        FitTier::Ideal => 2_500,  // 25%
+        FitTier::Medium => 1_500, // 15%
+        FitTier::Bad => 800,      // 8%
+    };
+    let cond_delta = if condition >= 85 {
+        500
+    } else if condition <= 40 {
+        -1_000
+    } else if condition <= 60 {
+        -500
+    } else {
+        0
+    };
+    let price_delta = if price_mult_bps >= BPS_ONE {
+        (price_mult_bps - BPS_ONE) / 2
+    } else {
+        (price_mult_bps - BPS_ONE) / 3
+    };
+    (base + cond_delta + price_delta).clamp(300, 6_500)
 }
 
 // ---------------------------------------------------------------------------

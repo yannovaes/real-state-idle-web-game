@@ -3,14 +3,14 @@ use serde::Serialize;
 use crate::ENGINE_VERSION;
 use crate::constants::{
     CityId, FitTier, ForecastKind, PropertyType, Reliability, Season, INITIAL_CASH_CENTS, RUSH_TARGET_NET_WORTH_CENTS, TOTAL_CYCLES, fit_bps,
-    fit_tier, forecast_spec, sale_offer_chance_bps, season_for_cycle, seasonal_rent_delta_bps,
+    fit_tier, forecast_spec, spontaneous_offer_chance_bps, season_for_cycle, seasonal_rent_delta_bps,
 };
 use crate::state::{
     ActiveEffect, CycleEvent, GameMode, GameState, GameStatus, HistoryPoint, MarketOffer,
-    PropertyStatus, RunStats, SaleMode,
+    PropertyStatus, RunStats,
 };
 use crate::valuation::{
-    clamp_multiplier_bps, cycle_iptu_cents, cycle_rent_cents, lawsuit_penalty_cents,
+    clamp_multiplier_bps, cycle_iptu_cents, cycle_rent_cents, forced_auction_net_cents, lawsuit_penalty_cents,
     lawsuit_probability_bps, renovation_cost_cents,
 };
 
@@ -27,6 +27,7 @@ pub struct CityView {
     pub seasonal_rent_delta_bps: i64,
     pub vacancy_extra_bps: i64,
     pub wear_per_cycle: u8,
+    pub estimated_iptu_cents: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -40,7 +41,6 @@ pub struct PropertyView {
     pub market_value_cents: i64,
     pub condition: u8,
     pub status: PropertyStatus,
-    pub sale_mode: SaleMode,
     pub pending_offer_price_cents: Option<i64>,
     pub acquired_cycle: u16,
     pub renovate_to_100_cost_cents: i64,
@@ -48,8 +48,8 @@ pub struct PropertyView {
     pub lawsuit_penalty_cents: i64,
     pub estimated_rent_cents: i64,
     pub estimated_iptu_cents: i64,
-    pub sale_offer_chance_normal_bps: i64,
-    pub sale_offer_chance_fire_bps: i64,
+    pub offer_chance_bps: i64,
+    pub liquidate_net_cents: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -113,6 +113,7 @@ impl GameState {
                     seasonal_rent_delta_bps: seasonal,
                     vacancy_extra_bps: self.city_vacancy_extra_bps(c.id),
                     wear_per_cycle: spec.wear_per_cycle,
+                    estimated_iptu_cents: cycle_iptu_cents(c.id, self.city_iptu_mult_bps(c.id)),
                 }
             })
             .collect();
@@ -136,7 +137,6 @@ impl GameState {
                     market_value_cents: self.property_market_value(p),
                     condition: p.condition,
                     status: p.status,
-                    sale_mode: p.sale_mode,
                     pending_offer_price_cents: p.pending_offer_price_cents,
                     acquired_cycle: p.acquired_cycle,
                     renovate_to_100_cost_cents: renovation_cost_cents(p.city, p.condition, 100),
@@ -151,8 +151,8 @@ impl GameState {
                         p.city,
                         self.city_iptu_mult_bps(p.city),
                     ),
-                    sale_offer_chance_normal_bps: sale_offer_chance_bps(tier, false),
-                    sale_offer_chance_fire_bps: sale_offer_chance_bps(tier, true),
+                    offer_chance_bps: spontaneous_offer_chance_bps(tier, p.condition, self.cities[p.city.index()].price_mult_bps),
+                    liquidate_net_cents: forced_auction_net_cents(self.property_market_value(p)),
                 }
             })
             .collect();

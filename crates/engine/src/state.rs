@@ -40,15 +40,6 @@ pub enum GameStatus {
 pub enum PropertyStatus {
     Rented,
     Vacant,
-    ForSale,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SaleMode {
-    None,
-    Normal,
-    FireSale,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,7 +47,7 @@ pub enum SaleMode {
 pub enum Action {
     Buy { offer_index: u8 },
     Renovate { prop_id: u32, target_condition: u8 },
-    SetSaleMode { prop_id: u32, mode: SaleMode },
+    Liquidate { prop_id: u32 },
     RespondOffer { prop_id: u32, accept: bool },
     Borrow { amount_cents: i64 },
     Repay { amount_cents: i64 },
@@ -88,7 +79,6 @@ pub struct Property {
     pub purchase_price_cents: i64,
     pub condition: u8,
     pub status: PropertyStatus,
-    pub sale_mode: SaleMode,
     pub pending_offer_price_cents: Option<i64>,
     pub acquired_cycle: u16,
 }
