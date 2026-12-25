@@ -164,18 +164,18 @@ mod tests {
 
     #[test]
     fn carteira_base_bate_centavos_da_planilha() {
-        // Aluguel c/ fit ideal em ciclo neutro (1,00x)
-        assert_eq!(cycle_rent_cents(CityId::Universitaria, PropertyType::RepublicaStudio, BPS_ONE, 0), 240_500);
-        assert_eq!(cycle_rent_cents(CityId::Metropole, PropertyType::AptoSala, BPS_ONE, 0), 344_500);
-        assert_eq!(cycle_rent_cents(CityId::Suburbio, PropertyType::CasaSobrado, BPS_ONE, 0), 266_500);
-        assert_eq!(cycle_rent_cents(CityId::RuralAgro, PropertyType::ChacaraGalpao, BPS_ONE, 0), 209_250);
-        assert_eq!(cycle_rent_cents(CityId::Litoral, PropertyType::FlatVeraneio, BPS_ONE, 0), 317_250);
+        // Aluguel Ideal com multiplicadores neutros (1,00x) e sem sazonalidade
+        assert_eq!(cycle_rent_cents(CityId::Universitaria, PropertyType::RepublicaStudio, BPS_ONE, 0), 227_500);
+        assert_eq!(cycle_rent_cents(CityId::Metropole, PropertyType::AptoSala, BPS_ONE, 0), 425_250);
+        assert_eq!(cycle_rent_cents(CityId::Suburbio, PropertyType::CasaSobrado, BPS_ONE, 0), 279_500);
+        assert_eq!(cycle_rent_cents(CityId::RuralAgro, PropertyType::ChacaraGalpao, BPS_ONE, 0), 189_000);
+        assert_eq!(cycle_rent_cents(CityId::Litoral, PropertyType::FlatVeraneio, BPS_ONE, 0), 364_500);
 
-        // IPTU base
+        // IPTU trimestral com multiplicador neutro (1,00x)
         assert_eq!(cycle_iptu_cents(CityId::Universitaria, BPS_ONE), 56_000);
         assert_eq!(cycle_iptu_cents(CityId::Metropole, BPS_ONE), 121_000);
         assert_eq!(cycle_iptu_cents(CityId::Suburbio, BPS_ONE), 58_500);
-        assert_eq!(cycle_iptu_cents(CityId::RuralAgro, BPS_ONE), 21_000);
+        assert_eq!(cycle_iptu_cents(CityId::RuralAgro, BPS_ONE), 28_000);
         assert_eq!(cycle_iptu_cents(CityId::Litoral, BPS_ONE), 95_000);
 
         // Reforma de +30 pts em imóvel de R$ 100k (Litoral) = R$ 10.500

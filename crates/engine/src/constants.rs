@@ -37,11 +37,13 @@ pub const RUMOR_PRICING_BPS: i64 = 2_000; // 20% precificado no anúncio da prev
 // Mercado e liquidez
 pub const CYCLE_1_OFFER_COUNT: usize = 5;
 pub const CYCLE_1_MIN_IDEAL: usize = 2;
-pub const MARKET_MIN_OFFERS: usize = 2;
-pub const MARKET_MAX_OFFERS: usize = 3;
-pub const MARKET_IDEAL_CHANCE_BPS: i64 = 2_000; // 20% ideal
-pub const MARKET_MEDIUM_CHANCE_BPS: i64 = 3_500; // 35% médio (45% ruim)
+pub const MARKET_MIN_OFFERS: usize = 3;
+pub const MARKET_MAX_OFFERS: usize = 4;
+pub const MARKET_IDEAL_CHANCE_BPS: i64 = 3_000; // 30% ideal
+pub const MARKET_MEDIUM_CHANCE_BPS: i64 = 4_000; // 40% médio (30% ruim)
 pub const PRICE_SPREAD_HALF_BPS: i64 = 2_000; // ±20% triangular
+pub const BAD_FIT_SPREAD_MIN_BPS: i64 = -2_500; // -25% (pechincha tática p/ Fit Ruim)
+pub const BAD_FIT_SPREAD_MAX_BPS: i64 = 1_000; // +10%
 pub const FIRE_SALE_MIN_DELTA_BPS: i64 = -3_500; // -35%
 pub const FIRE_SALE_MAX_DELTA_BPS: i64 = 500; // +5% (centro em -15%)
 
@@ -159,7 +161,7 @@ pub const CITY_SPECS: [CitySpec; CITY_COUNT] = [
         name: "Universitária",
         ideal_type: PropertyType::RepublicaStudio,
         base_price_cents: 80_000 * BRL,
-        base_rent_cents: 1_850 * BRL,
+        base_rent_cents: 1_750 * BRL,
         iptu_base_bps: 70, // 0,70%
         wear_per_cycle: 2,
     },
@@ -168,7 +170,7 @@ pub const CITY_SPECS: [CitySpec; CITY_COUNT] = [
         name: "Metrópole",
         ideal_type: PropertyType::AptoSala,
         base_price_cents: 110_000 * BRL,
-        base_rent_cents: 2_650 * BRL,
+        base_rent_cents: 3_150 * BRL,
         iptu_base_bps: 110, // 1,10%
         wear_per_cycle: 2,
     },
@@ -177,7 +179,7 @@ pub const CITY_SPECS: [CitySpec; CITY_COUNT] = [
         name: "Subúrbio",
         ideal_type: PropertyType::CasaSobrado,
         base_price_cents: 90_000 * BRL,
-        base_rent_cents: 2_050 * BRL,
+        base_rent_cents: 2_150 * BRL,
         iptu_base_bps: 65, // 0,65%
         wear_per_cycle: 2,
     },
@@ -186,8 +188,8 @@ pub const CITY_SPECS: [CitySpec; CITY_COUNT] = [
         name: "Rural / Agro",
         ideal_type: PropertyType::ChacaraGalpao,
         base_price_cents: 70_000 * BRL,
-        base_rent_cents: 1_550 * BRL,
-        iptu_base_bps: 30, // 0,30%
+        base_rent_cents: 1_400 * BRL,
+        iptu_base_bps: 40, // 0,40%
         wear_per_cycle: 2,
     },
     CitySpec {
@@ -195,7 +197,7 @@ pub const CITY_SPECS: [CitySpec; CITY_COUNT] = [
         name: "Litoral",
         ideal_type: PropertyType::FlatVeraneio,
         base_price_cents: 100_000 * BRL,
-        base_rent_cents: 2_350 * BRL,
+        base_rent_cents: 2_700 * BRL,
         iptu_base_bps: 95, // 0,95%
         wear_per_cycle: 3, // maresia
     },
@@ -203,18 +205,18 @@ pub const CITY_SPECS: [CitySpec; CITY_COUNT] = [
 
 /// Matriz de Fit Demográfico [city_idx][property_type_idx] em bps.
 /// Colunas: [República, Apto, Casa, Chácara, Flat]
-/// Cada cidade tem exatamente 1 Ideal (1,30–1,35), 2 Médios (0,85–1,05) e 2 Ruins (0,30–0,70).
+/// Cada cidade tem exatamente 1 Ideal (1,30–1,35), 2 Médios (0,90–1,05) e 2 Ruins (0,60–0,75).
 pub const FIT_MATRIX_BPS: [[i64; PROPERTY_TYPE_COUNT]; CITY_COUNT] = [
     // Universitária
-    [13_000, 10_000, 6_500, 3_500, 9_000],
+    [13_000, 10_000, 7_000, 6_000, 9_000],
     // Metrópole
-    [10_500, 13_000, 7_000, 3_500, 9_500],
+    [10_500, 13_500, 7_500, 6_000, 9_500],
     // Subúrbio
-    [6_000, 9_500, 13_000, 8_500, 5_500],
+    [6_500, 9_500, 13_000, 9_000, 6_000],
     // Rural / Agro
-    [3_000, 4_500, 9_000, 13_500, 8_500],
+    [6_000, 6_500, 9_500, 13_500, 9_000],
     // Litoral
-    [7_000, 9_500, 10_500, 4_000, 13_500],
+    [7_500, 9_500, 10_500, 6_000, 13_500],
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,8 +245,8 @@ pub const fn fit_tier(city: CityId, prop_type: PropertyType) -> FitTier {
 pub const fn reoccupy_chance_bps(tier: FitTier) -> i64 {
     match tier {
         FitTier::Ideal => 8_500,  // 85%
-        FitTier::Medium => 5_500, // 55%
-        FitTier::Bad => 2_500,    // 25%
+        FitTier::Medium => 6_000, // 60%
+        FitTier::Bad => 3_500,    // 35%
     }
 }
 
@@ -286,7 +288,8 @@ pub enum Season {
 }
 
 pub const fn season_for_cycle(cycle: u16) -> Season {
-    match cycle {
+    let c = if cycle == 0 { 1 } else { ((cycle - 1) % 40) + 1 };
+    match c {
         1..=10 => Season::Summer,
         11..=20 => Season::Autumn,
         21..=30 => Season::Winter,
@@ -295,7 +298,8 @@ pub const fn season_for_cycle(cycle: u16) -> Season {
 }
 
 pub const fn seasonal_rent_delta_bps(city: CityId, cycle: u16) -> i64 {
-    match (city, cycle) {
+    let c = if cycle == 0 { 1 } else { ((cycle - 1) % 40) + 1 };
+    match (city, c) {
         (CityId::Litoral, 1..=10) => 2_500,
         (CityId::Universitaria, 1..=5) => -2_000,
         (CityId::Litoral, 21..=30) => -2_000,
@@ -371,8 +375,8 @@ pub const FORECAST_SPECS: [ForecastSpec; 10] = [
         weight: 10,
         positive: true,
         reliability_pair: [Reliability::Trend, Reliability::Trend],
-        price_delta_bps: 3_000,
-        rent_delta_bps: 4_500,
+        price_delta_bps: 2_500,
+        rent_delta_bps: 3_500,
         iptu_delta_bps: 0,
         iptu_duration_cycles: 0,
         condition_delta: 0,
@@ -414,7 +418,7 @@ pub const FORECAST_SPECS: [ForecastSpec; 10] = [
         positive: true,
         reliability_pair: [Reliability::Alert, Reliability::Alert],
         price_delta_bps: 2_000,
-        rent_delta_bps: 6_000,
+        rent_delta_bps: 5_000,
         iptu_delta_bps: 0,
         iptu_duration_cycles: 0,
         condition_delta: 0,
@@ -445,7 +449,7 @@ pub const FORECAST_SPECS: [ForecastSpec; 10] = [
         rent_delta_bps: 0,
         iptu_delta_bps: 0,
         iptu_duration_cycles: 0,
-        condition_delta: -30,
+        condition_delta: -25,
         vacancy_extra_bps: 0,
         effect_duration_cycles: 0,
     },
@@ -508,7 +512,7 @@ pub const FORECAST_SPECS: [ForecastSpec; 10] = [
 ];
 
 /// Pesos de cidade para Enchente Severa: Metrópole 50%, Litoral 35%, Subúrbio 15%.
-pub const FLOOD_CITY_WEIGHTS: [u32; CITY_COUNT] = [0, 50, 15, 0, 35];
+pub const FLOOD_CITY_WEIGHTS: [u32; CITY_COUNT] = [0, 45, 20, 0, 35];
 
 /// Pesos de cidade para Enchente Relâmpago: Metrópole 50%, Litoral 50%.
 pub const FLASH_FLOOD_CITY_WEIGHTS: [u32; CITY_COUNT] = [0, 50, 0, 0, 50];
@@ -630,7 +634,7 @@ pub const SURPRISE_SPECS: [SurpriseSpec; 8] = [
         positive: false,
         price_delta_bps: 0,
         rent_delta_bps: 0,
-        condition_delta: -35,
+        condition_delta: -30,
         vacancy_extra_bps: 0,
         duration_cycles: 0,
     },

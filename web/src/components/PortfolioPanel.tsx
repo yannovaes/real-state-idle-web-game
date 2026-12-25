@@ -676,7 +676,7 @@ export function PortfolioPanel({
                     </span>
                     <span className="text-slate-400">• {CITY_LABELS[prop.city]}</span>
                     <span
-                      title="Fit demográfico"
+                      title={`Fit demográfico (${(prop.fit_bps / 10_000).toFixed(2).replace('.', ',')}x no aluguel): afeta aluguel, reocupação, chance de oferta espontânea e prioridade no leilão forçado.`}
                       className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${FIT_BADGE[prop.fit_tier]}`}
                     >
                       {FIT_TIER_LABELS[prop.fit_tier]}
@@ -809,7 +809,7 @@ export function PortfolioPanel({
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span
-                    title="Fit demográfico: influencia o aluguel e a chance de propostas espontâneas"
+                    title={`Fit demográfico (${(prop.fit_bps / 10_000).toFixed(2).replace('.', ',')}x no aluguel): afeta aluguel, reocupação quando vago, chance de proposta espontânea e prioridade no leilão forçado.`}
                     className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${FIT_BADGE[prop.fit_tier]}`}
                   >
                     {FIT_TIER_LABELS[prop.fit_tier]}

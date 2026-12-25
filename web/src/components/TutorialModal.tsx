@@ -320,7 +320,7 @@ export function TutorialModal({ isOpen, onClose }: TutorialModalProps) {
                 <strong className="text-emerald-300">Ideal</strong> dá{' '}
                 <strong>+30% de aluguel (1,30×)</strong>, <strong>85% de chance de reocupação</strong> e <strong>60% de liquidez na venda</strong> e reocupação muito mais rápida se ficar vago.
                 Comprar um tipo <strong className="text-rose-300">Ruim</strong> derruba o aluguel
-                para <strong>0,30×–0,70×</strong> (e só 25% de reocupação) e deixa o imóvel encalhado.
+                para <strong>0,60×–0,75×</strong> (e 35% de reocupação), mas costuma surgir com desconto maior no mercado para especulação.
               </p>
 
               <div className="flex flex-wrap gap-1.5">
@@ -365,11 +365,11 @@ export function TutorialModal({ isOpen, onClose }: TutorialModalProps) {
                     <p className="mt-1 text-white font-semibold">{city.ideal}</p>
                   </div>
                   <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5">
-                    <p className="text-[11px] font-bold text-amber-300 uppercase">Médio (55% reoc.)</p>
+                    <p className="text-[11px] font-bold text-amber-300 uppercase">Médio (60% reoc.)</p>
                     <p className="mt-1 text-slate-200">{city.medium.join(', ')}</p>
                   </div>
                   <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5">
-                    <p className="text-[11px] font-bold text-rose-300 uppercase">Ruim (25% reoc.)</p>
+                    <p className="text-[11px] font-bold text-rose-300 uppercase">Ruim (35% reoc.)</p>
                     <p className="mt-1 text-slate-200">{city.bad.join(', ')}</p>
                   </div>
                 </div>

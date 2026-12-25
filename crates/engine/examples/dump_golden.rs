@@ -1,5 +1,5 @@
 use engine::constants::BRL;
-use engine::state::{Action, GameMode, GameState, GameStatus, SaleMode};
+use engine::state::{Action, GameMode, GameState, GameStatus};
 use engine::valuation::renovation_cost_cents;
 use engine::{RunSummary, replay};
 use serde::Serialize;
@@ -60,22 +60,10 @@ fn simulate_full_coverage(seed: u64, mode: GameMode) -> (Vec<Action>, RunSummary
             }
         }
 
-        // 3. Exercita SetSaleMode (Normal e FireSale) em ciclos específicos
-        if state.cycle == 10 {
+        // 3. Exercita liquidação imediata em um ciclo específico
+        if state.cycle == 18 {
             if let Some(id) = state.properties.first().map(|p| p.id) {
-                let act = Action::SetSaleMode {
-                    prop_id: id,
-                    mode: SaleMode::Normal,
-                };
-                state.apply_action(act).unwrap();
-                actions.push(act);
-            }
-        } else if state.cycle == 18 {
-            if let Some(id) = state.properties.first().map(|p| p.id) {
-                let act = Action::SetSaleMode {
-                    prop_id: id,
-                    mode: SaleMode::FireSale,
-                };
+                let act = Action::Liquidate { prop_id: id };
                 state.apply_action(act).unwrap();
                 actions.push(act);
             }

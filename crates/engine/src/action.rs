@@ -529,17 +529,6 @@ impl GameState {
             if rng.chance_bps(spontaneous_offer_chance_bps(tier, condition, price_mult)) {
                 let offer = generate_sale_offer_cents(&mut rng, city, price_mult, condition);
                 self.properties[idx].pending_offer_price_cents = Some(offer);
-                self.last_cycle_events.push(CycleEvent {
-                    cycle: self.cycle,
-                    category: EventCategory::Market,
-                    city: Some(city),
-                    prop_id: Some(self.properties[idx].id),
-                    amount_cents: offer,
-                    description: format!(
-                        "Proposta espontânea de compra recebida para {}",
-                        prop_type.display_name()
-                    ),
-                });
             }
         }
 

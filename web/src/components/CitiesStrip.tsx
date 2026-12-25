@@ -43,7 +43,7 @@ export function CitiesStrip({ cities, forecasts, effects }: CitiesStripProps) {
           const cityEffects = effects.filter((e) => e.city === city.id || e.city === null);
           const hasRisk = cityForecasts.some((f) => !f.positive);
           const hasBull = cityForecasts.some((f) => f.positive);
-          const effectNames = cityEffects.map((e) => e.title).join(', ');
+          const effectNames = cityEffects.map((e) => e.label).join(', ');
 
           return (
             <div

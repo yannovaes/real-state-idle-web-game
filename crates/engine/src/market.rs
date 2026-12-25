@@ -1,5 +1,5 @@
 use crate::constants::{
-    CITY_COUNT, CYCLE_1_MIN_IDEAL, CityId,
+    BAD_FIT_SPREAD_MAX_BPS, BAD_FIT_SPREAD_MIN_BPS, CITY_COUNT, CYCLE_1_MIN_IDEAL, CityId,
     FitTier, MARKET_IDEAL_CHANCE_BPS, MARKET_MAX_OFFERS, MARKET_MEDIUM_CHANCE_BPS,
     MARKET_MIN_OFFERS, PRICE_SPREAD_HALF_BPS, PROPERTY_TYPE_COUNT, PropertyType, fit_bps, fit_tier,
 };
@@ -48,8 +48,8 @@ fn generate_cycle_1_offers(
     for (idx, city) in CityId::ALL.into_iter().enumerate() {
         let tier = if is_ideal[idx] {
             FitTier::Ideal
-        } else if rng.chance_bps(4_375) {
-            // Proporção 35 / (35 + 45) = 43,75% médio, 56,25% ruim
+        } else if rng.chance_bps(5_714) {
+            // Proporção 40 / (40 + 30) = 57,14% médio, 42,86% ruim
             FitTier::Medium
         } else {
             FitTier::Bad
@@ -66,16 +66,17 @@ fn generate_cycle_1_offers(
     offers
 }
 
-/// Ciclos 2..=40: 2 ou 3 ofertas com 20% Ideal, 35% Médio e 45% Ruim.
+/// Ciclos 2+: 3 ou 4 ofertas com 30% Ideal, 40% Médio e 30% Ruim.
+/// Garante pelo menos 1 imóvel Médio ou Ideal em cada trimestre.
 fn generate_regular_offers(
     rng: &mut Rng,
     cities: &[CityState; CITY_COUNT],
     bought_indices: &[u8],
 ) -> Vec<MarketOffer> {
     let count = rng.range_inclusive_u64(MARKET_MIN_OFFERS as u64, MARKET_MAX_OFFERS as u64) as usize;
-    let mut offers = Vec::with_capacity(count);
+    let mut slots = Vec::with_capacity(count);
 
-    for idx in 0..count {
+    for _ in 0..count {
         let city = CityId::from_index(rng.next_u64_below(CITY_COUNT as u64) as usize)
             .expect("índice de cidade válido");
         let roll = rng.next_u64_below(10_000) as i64;
@@ -86,16 +87,32 @@ fn generate_regular_offers(
         } else {
             FitTier::Bad
         };
-        offers.push(build_offer(
-            rng,
-            idx as u8,
-            city,
-            tier,
-            cities[city.index()].price_mult_bps,
-            bought_indices.contains(&(idx as u8)),
-        ));
+        slots.push((city, tier));
     }
-    offers
+
+    if slots.iter().all(|&(_, t)| t == FitTier::Bad) {
+        let upgrade_idx = rng.next_u64_below(count as u64) as usize;
+        slots[upgrade_idx].1 = if rng.chance_bps(4_286) {
+            FitTier::Ideal
+        } else {
+            FitTier::Medium
+        };
+    }
+
+    slots
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (city, tier))| {
+            build_offer(
+                rng,
+                idx as u8,
+                city,
+                tier,
+                cities[city.index()].price_mult_bps,
+                bought_indices.contains(&(idx as u8)),
+            )
+        })
+        .collect()
 }
 
 fn build_offer(
@@ -109,7 +126,11 @@ fn build_offer(
     let prop_type = pick_type_for_tier(rng, city, tier);
     let fit = fit_bps(city, prop_type);
     let market_value_cents = property_market_value_cents(city, price_mult_bps, 100);
-    let spread_bps = rng.triangular_bps(-PRICE_SPREAD_HALF_BPS, PRICE_SPREAD_HALF_BPS);
+    let spread_bps = if tier == FitTier::Bad {
+        rng.triangular_bps(BAD_FIT_SPREAD_MIN_BPS, BAD_FIT_SPREAD_MAX_BPS)
+    } else {
+        rng.triangular_bps(-PRICE_SPREAD_HALF_BPS, PRICE_SPREAD_HALF_BPS)
+    };
     let price_cents = apply_spread_cents(market_value_cents, spread_bps);
 
     MarketOffer {

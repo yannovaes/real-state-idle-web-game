@@ -4,7 +4,6 @@ import {
   CITY_LABELS,
   FIT_TIER_LABELS,
   formatBRL,
-  formatMultiplierBps,
   formatPercentBps,
   PROPERTY_TYPE_LABELS,
 } from '../lib/format';
@@ -102,10 +101,10 @@ export function MarketPanel({
                     <p className="text-xs text-slate-400">{CITY_LABELS[offer.city]}</p>
                   </div>
                   <span
-                    title="Fit demográfico: define o multiplicador de aluguel e a liquidez deste tipo de imóvel nesta cidade."
-                    className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-bold ${FIT_BADGE[offer.fit_tier]}`}
+                    title={`Fit demográfico (${(offer.fit_bps / 10_000).toFixed(2).replace('.', ',')}x no aluguel): afeta o valor do aluguel, velocidade de reocupação quando vago, chance de proposta espontânea e prioridade no leilão forçado.`}
+                    className={`shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-bold cursor-help ${FIT_BADGE[offer.fit_tier]}`}
                   >
-                    {FIT_TIER_LABELS[offer.fit_tier]} ({formatMultiplierBps(offer.fit_bps)})
+                    {FIT_TIER_LABELS[offer.fit_tier]}
                   </span>
                 </div>
 
