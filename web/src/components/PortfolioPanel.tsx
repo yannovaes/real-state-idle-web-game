@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowDownRight,
+  ArrowUpDown,
   ArrowUpRight,
   Check,
   CheckSquare,
@@ -13,15 +14,24 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Square,
+  Zap,
   X,
 } from 'lucide-react';
-import type { Action, CityView, FitTier, PropertyStatus, PropertyView } from '../lib/engine';
+import type {
+  Action,
+  CityView,
+  FitTier,
+  PropertyScale,
+  PropertyStatus,
+  PropertyView,
+} from '../lib/engine';
 import {
   CITY_LABELS,
   FIT_TIER_LABELS,
   formatBRL,
   formatPercentBps,
-  PROPERTY_TYPE_LABELS,
+  getScaledPropertyName,
+  PROPERTY_SCALE_META,
 } from '../lib/format';
 
 interface PortfolioPanelProps {
@@ -33,10 +43,18 @@ interface PortfolioPanelProps {
   onAction: (action: Action) => boolean;
 }
 
+type SortKey = 'alerts' | 'value' | 'return' | 'condition' | 'acquired';
+
 const FIT_BADGE: Record<FitTier, string> = {
   ideal: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30',
   medium: 'text-amber-300 bg-amber-500/15 border-amber-500/30',
   bad: 'text-rose-300 bg-rose-500/15 border-rose-500/30',
+};
+
+const SCALE_BADGE: Record<PropertyScale, string> = {
+  standard: 'border-slate-700 bg-slate-800/80 text-slate-300',
+  medium: 'border-sky-500/45 bg-sky-500/15 text-sky-200',
+  large: 'border-amber-400/50 bg-amber-500/20 text-amber-200',
 };
 
 const STATUS_LABEL: Record<PropertyStatus, { text: string; cls: string }> = {
@@ -65,9 +83,31 @@ function conditionZoneLabel(cond: number): string {
   return 'Regular';
 }
 
-function calcRenovationCost(basePriceCents: number, current: number, target: number): number {
+function calcRenovationCost(
+  basePriceCents: number,
+  scale: PropertyScale,
+  current: number,
+  target: number,
+): number {
   if (target <= current) return 0;
-  return Math.floor((basePriceCents * (target - current) * 35) / 10_000);
+  const meta = PROPERTY_SCALE_META[scale ?? 'standard'];
+  const raw = Math.floor((basePriceCents * meta.multiplier * (target - current) * 35) / 10_000);
+  return Math.floor((raw * (10_000 - meta.renoDiscountBps)) / 10_000);
+}
+
+function propAlertPriority(p: PropertyView): number {
+  let score = 0;
+  if (p.pending_offer_price_cents !== null) score += 1_000;
+  if (p.condition <= 40) score += 500;
+  else if (p.condition <= 60) score += 250;
+  if (p.status === 'vacant') score += 100;
+  return score;
+}
+
+function propNetReturn(p: PropertyView): number {
+  return p.status === 'rented'
+    ? p.estimated_rent_cents - p.estimated_iptu_cents
+    : -p.estimated_iptu_cents;
 }
 
 export function PortfolioPanel({
@@ -79,6 +119,7 @@ export function PortfolioPanel({
   onAction,
 }: PortfolioPanelProps) {
   const [compactMode, setCompactMode] = useState<boolean>(false);
+  const [sortBy, setSortBy] = useState<SortKey>('alerts');
   const [openRenoPropId, setOpenRenoPropId] = useState<number | null>(null);
   const [customTarget, setCustomTarget] = useState<number>(100);
   const [confirmLiquidateId, setConfirmLiquidateId] = useState<number | null>(null);
@@ -86,6 +127,29 @@ export function PortfolioPanel({
   // Estado da Reforma em Lote
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [batchTarget, setBatchTarget] = useState<number>(85);
+
+  const sortedProperties = useMemo(() => {
+    const copy = [...properties];
+    copy.sort((a, b) => {
+      switch (sortBy) {
+        case 'alerts': {
+          const diff = propAlertPriority(b) - propAlertPriority(a);
+          if (diff !== 0) return diff;
+          return b.market_value_cents - a.market_value_cents;
+        }
+        case 'value':
+          return b.market_value_cents - a.market_value_cents;
+        case 'return':
+          return propNetReturn(b) - propNetReturn(a);
+        case 'condition':
+          return a.condition - b.condition || b.market_value_cents - a.market_value_cents;
+        case 'acquired':
+        default:
+          return a.id - b.id;
+      }
+    });
+    return copy;
+  }, [properties, sortBy]);
 
   if (properties.length === 0) {
     return (
@@ -116,7 +180,9 @@ export function PortfolioPanel({
     .filter((p) => p.condition < effectiveBatchTarget)
     .map((p) => {
       const city = cityById.get(p.city);
-      const cost = city ? calcRenovationCost(city.base_price_cents, p.condition, effectiveBatchTarget) : 0;
+      const cost = city
+        ? calcRenovationCost(city.base_price_cents, p.scale, p.condition, effectiveBatchTarget)
+        : 0;
       return { prop: p, cost };
     });
 
@@ -181,7 +247,7 @@ export function PortfolioPanel({
 
   return (
     <div className="space-y-3">
-      {/* Barra superior: Reforma em Lote + Alternador Compacto/Detalhado */}
+      {/* Barra superior: Reforma em Lote + Ordenação + Alternador Compacto/Detalhado */}
       <section
         aria-label="Controles da carteira"
         className="rounded-xl border border-slate-800 bg-slate-950/90 p-3 space-y-2.5"
@@ -199,7 +265,8 @@ export function PortfolioPanel({
                   disabled={!isActive}
                   onClick={selectAllRenovatable}
                   className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition cursor-pointer disabled:opacity-40 ${
-                    activeSelectedIds.length === renovatableProps.length && renovatableProps.length > 0
+                    activeSelectedIds.length === renovatableProps.length &&
+                    renovatableProps.length > 0
                       ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                       : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
                   }`}
@@ -246,31 +313,49 @@ export function PortfolioPanel({
             )}
           </div>
 
-          <div
-            role="group"
-            aria-label="Visualização da carteira"
-            className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-[11px]"
-          >
-            <button
-              type="button"
-              onClick={() => setCompactMode(false)}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
-                !compactMode ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
-              }`}
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+              <ArrowUpDown className="h-3.5 w-3.5 text-slate-500" />
+              <span className="sr-only">Ordenar carteira</span>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortKey)}
+                className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-200 focus:border-sky-500 focus:outline-none cursor-pointer"
+              >
+                <option value="alerts">Ordenar: Alertas primeiro</option>
+                <option value="value">Ordenar: Maior valor</option>
+                <option value="return">Ordenar: Maior retorno</option>
+                <option value="condition">Ordenar: Pior condição</option>
+                <option value="acquired">Ordenar: Ordem de compra</option>
+              </select>
+            </label>
+
+            <div
+              role="group"
+              aria-label="Visualização da carteira"
+              className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-[11px]"
             >
-              <LayoutGrid className="h-3 w-3" />
-              Detalhado
-            </button>
-            <button
-              type="button"
-              onClick={() => setCompactMode(true)}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
-                compactMode ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <List className="h-3 w-3" />
-              Compacto
-            </button>
+              <button
+                type="button"
+                onClick={() => setCompactMode(false)}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
+                  !compactMode ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <LayoutGrid className="h-3 w-3" />
+                Detalhado
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompactMode(true)}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
+                  compactMode ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <List className="h-3 w-3" />
+                Compacto
+              </button>
+            </div>
           </div>
         </div>
 
@@ -375,8 +460,10 @@ export function PortfolioPanel({
 
       {/* Lista de imóveis */}
       <div className={compactMode ? 'space-y-1.5' : 'space-y-3'}>
-        {properties.map((prop) => {
+        {sortedProperties.map((prop) => {
           const city = cityById.get(prop.city);
+          const scaleMeta = PROPERTY_SCALE_META[prop.scale ?? 'standard'];
+          const displayName = getScaledPropertyName(prop.prop_type, prop.scale);
           const statusInfo = STATUS_LABEL[prop.status];
           const marketGainCents = prop.market_value_cents - prop.purchase_price_cents;
           const marketGainBps =
@@ -384,10 +471,7 @@ export function PortfolioPanel({
               ? Math.round((marketGainCents * 10_000) / prop.purchase_price_cents)
               : 0;
 
-          const netTrimCents =
-            prop.status === 'rented'
-              ? prop.estimated_rent_cents - prop.estimated_iptu_cents
-              : -prop.estimated_iptu_cents;
+          const netTrimCents = propNetReturn(prop);
           const potentialNetTrimCents = prop.estimated_rent_cents - prop.estimated_iptu_cents;
           const netYieldBps =
             prop.purchase_price_cents > 0
@@ -401,7 +485,7 @@ export function PortfolioPanel({
           const quickTarget = 65;
           const showQuickReno = prop.condition < quickTarget && city !== undefined;
           const quickRenoCost = showQuickReno
-            ? calcRenovationCost(city.base_price_cents, prop.condition, quickTarget)
+            ? calcRenovationCost(city.base_price_cents, prop.scale, prop.condition, quickTarget)
             : 0;
           const canQuickReno = showQuickReno && cashCents >= quickRenoCost;
 
@@ -411,7 +495,7 @@ export function PortfolioPanel({
           const clampedTarget = Math.min(100, Math.max(minTarget, customTarget));
           const customCost =
             isCustomOpen && city
-              ? calcRenovationCost(city.base_price_cents, prop.condition, clampedTarget)
+              ? calcRenovationCost(city.base_price_cents, prop.scale, prop.condition, clampedTarget)
               : 0;
           const canCustomReno =
             isCustomOpen && clampedTarget > prop.condition && cashCents >= customCost;
@@ -446,7 +530,11 @@ export function PortfolioPanel({
                 ? 'border-sky-500/60 bg-sky-950/20'
                 : prop.lawsuit_prob_bps > 0
                   ? 'border-rose-500/45 bg-rose-950/15'
-                  : 'border-slate-800 bg-slate-950/75';
+                  : prop.scale === 'large'
+                    ? 'border-amber-500/35 bg-slate-950/85'
+                    : prop.scale === 'medium'
+                      ? 'border-sky-500/30 bg-slate-950/80'
+                      : 'border-slate-800 bg-slate-950/75';
 
           const offerBanner =
             pendingGross !== null && pendingNet !== null && pendingProfit !== null ? (
@@ -535,6 +623,11 @@ export function PortfolioPanel({
                     {prop.condition}% → {clampedTarget}%
                   </strong>{' '}
                   <span className="text-sky-300">(+{clampedTarget - prop.condition} pts)</span>
+                  {scaleMeta.renoDiscountBps > 0 && (
+                    <span className="ml-1.5 text-emerald-300">
+                      (-{scaleMeta.renoDiscountBps / 100}% escala)
+                    </span>
+                  )}
                 </span>
                 <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300">
                   Alvo: {conditionZoneLabel(clampedTarget)}
@@ -671,9 +764,15 @@ export function PortfolioPanel({
                     <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono font-bold text-slate-300">
                       #{prop.id}
                     </span>
-                    <span className="font-bold text-white truncate">
-                      {PROPERTY_TYPE_LABELS[prop.prop_type]}
-                    </span>
+                    <span className="font-bold text-white truncate">{displayName}</span>
+                    {prop.scale !== 'standard' && (
+                      <span
+                        title={`${scaleMeta.label}: +${scaleMeta.rentBonusBps / 100}% aluguel, -${scaleMeta.renoDiscountBps / 100}% reforma, ${scaleMeta.leaveChancePct}% saída inquilino`}
+                        className={`rounded border px-1 py-0.5 text-[10px] font-bold ${SCALE_BADGE[prop.scale]}`}
+                      >
+                        {scaleMeta.shortLabel}
+                      </span>
+                    )}
                     <span className="text-slate-400">• {CITY_LABELS[prop.city]}</span>
                     <span
                       title={`Fit demográfico (${(prop.fit_bps / 10_000).toFixed(2).replace('.', ',')}x no aluguel): afeta aluguel, reocupação, chance de oferta espontânea e prioridade no leilão forçado.`}
@@ -754,7 +853,7 @@ export function PortfolioPanel({
             );
           }
 
-          /* ==================== MODO DETALHADO (ENXUTO E EXPLÍCITO) ==================== */
+          /* ==================== MODO DETALHADO ==================== */
           return (
             <article
               id={`prop-${prop.id}`}
@@ -792,25 +891,45 @@ export function PortfolioPanel({
                       <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-mono font-bold text-slate-300">
                         #{prop.id}
                       </span>
-                      <h3 className="text-sm font-bold text-white">
-                        {PROPERTY_TYPE_LABELS[prop.prop_type]}
-                      </h3>
+                      <h3 className="text-sm font-bold text-white">{displayName}</h3>
+                      {prop.scale !== 'standard' && (
+                        <span
+                          title={`Economia de escala (${scaleMeta.label}): +${scaleMeta.rentBonusBps / 100}% aluguel, -${scaleMeta.renoDiscountBps / 100}% reforma e ${scaleMeta.leaveChancePct}% chance de saída de inquilino/trim.`}
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-bold cursor-help ${SCALE_BADGE[prop.scale]}`}
+                        >
+                          {scaleMeta.label}
+                        </span>
+                      )}
                       <span className="text-xs text-slate-400">• {CITY_LABELS[prop.city]}</span>
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Comprado no T{prop.acquired_cycle} por {formatBRL(prop.purchase_price_cents)}{' '}
-                      •{' '}
-                      <span title="Probabilidade por trimestre de receber uma proposta espontânea de compra (influenciada por Fit, Condição e preço da cidade)">
-                        Chance de oferta: <strong className="text-slate-300">{formatPercentBps(prop.offer_chance_bps)}/trim</strong>
+                    <p className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span>
+                        Comprado no T{prop.acquired_cycle} por {formatBRL(prop.purchase_price_cents)}
                       </span>
+                      <span>•</span>
+                      <span title="Probabilidade por trimestre de receber proposta espontânea de compra (influenciada por Fit, Condição, preço da cidade e porte)">
+                        Chance de oferta:{' '}
+                        <strong className="text-slate-300">
+                          {formatPercentBps(prop.offer_chance_bps)}/trim
+                        </strong>
+                      </span>
+                      {prop.small_exit_bonus && (
+                        <span
+                          title="Este imóvel representa menos de 5% do seu patrimônio líquido e recebe +15% de chance de proposta espontânea para facilitar a migração para portes maiores."
+                          className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 cursor-help"
+                        >
+                          <Zap className="h-2.5 w-2.5" />
+                          Giro rápido (+15%)
+                        </span>
+                      )}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span
-                    title={`Fit demográfico (${(prop.fit_bps / 10_000).toFixed(2).replace('.', ',')}x no aluguel): afeta aluguel, reocupação quando vago, chance de proposta espontânea e prioridade no leilão forçado.`}
-                    className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${FIT_BADGE[prop.fit_tier]}`}
+                    title={`Fit demográfico (${(prop.fit_bps / 10_000).toFixed(2).replace('.', ',')}x no aluguel): afeta aluguel, reocupação quando vago, chance de oferta espontânea e prioridade no leilão forçado.`}
+                    className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-help ${FIT_BADGE[prop.fit_tier]}`}
                   >
                     {FIT_TIER_LABELS[prop.fit_tier]}
                   </span>

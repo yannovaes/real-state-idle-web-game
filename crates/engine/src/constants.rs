@@ -44,6 +44,12 @@ pub const MARKET_MEDIUM_CHANCE_BPS: i64 = 4_000; // 40% médio (30% ruim)
 pub const PRICE_SPREAD_HALF_BPS: i64 = 2_000; // ±20% triangular
 pub const BAD_FIT_SPREAD_MIN_BPS: i64 = -2_500; // -25% (pechincha tática p/ Fit Ruim)
 pub const BAD_FIT_SPREAD_MAX_BPS: i64 = 1_000; // +10%
+
+// Portes de imóvel e giro de carteira
+pub const MEDIUM_SCALE_UNLOCK_NW_CENTS: i64 = 650_000 * BRL;
+pub const LARGE_SCALE_UNLOCK_NW_CENTS: i64 = 1_500_000 * BRL;
+pub const SMALL_EXIT_NW_SHARE_DIVISOR: i64 = 20; // < 5% do patrimônio líquido
+pub const SMALL_EXIT_OFFER_BONUS_BPS: i64 = 1_500; // +15% chance de proposta espontânea
 pub const FIRE_SALE_MIN_DELTA_BPS: i64 = -3_500; // -35%
 pub const FIRE_SALE_MAX_DELTA_BPS: i64 = 500; // +5% (centro em -15%)
 
@@ -140,6 +146,76 @@ impl PropertyType {
             PropertyType::CasaSobrado => "Casa / Sobrado",
             PropertyType::ChacaraGalpao => "Chácara / Galpão",
             PropertyType::FlatVeraneio => "Flat / Veraneio",
+        }
+    }
+
+    pub const fn scaled_display_name(self, scale: PropertyScale) -> &'static str {
+        match (self, scale) {
+            (PropertyType::RepublicaStudio, PropertyScale::Standard) => "República / Studio",
+            (PropertyType::RepublicaStudio, PropertyScale::Medium) => "Residencial Estudantil",
+            (PropertyType::RepublicaStudio, PropertyScale::Large) => "Prédio Universitário",
+
+            (PropertyType::AptoSala, PropertyScale::Standard) => "Apto / Sala",
+            (PropertyType::AptoSala, PropertyScale::Medium) => "Andar Corporativo",
+            (PropertyType::AptoSala, PropertyScale::Large) => "Torre Comercial",
+
+            (PropertyType::CasaSobrado, PropertyScale::Standard) => "Casa / Sobrado",
+            (PropertyType::CasaSobrado, PropertyScale::Medium) => "Condomínio de Casas",
+            (PropertyType::CasaSobrado, PropertyScale::Large) => "Loteamento Residencial",
+
+            (PropertyType::ChacaraGalpao, PropertyScale::Standard) => "Chácara / Galpão",
+            (PropertyType::ChacaraGalpao, PropertyScale::Medium) => "Fazenda / Galpão Log.",
+            (PropertyType::ChacaraGalpao, PropertyScale::Large) => "Complexo Agro",
+
+            (PropertyType::FlatVeraneio, PropertyScale::Standard) => "Flat / Veraneio",
+            (PropertyType::FlatVeraneio, PropertyScale::Medium) => "Pousada / Aparthotel",
+            (PropertyType::FlatVeraneio, PropertyScale::Large) => "Resort Boutique",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PropertyScale {
+    #[default]
+    Standard = 0, // 1x
+    Medium = 1,   // 3x
+    Large = 2,    // 8x
+}
+
+impl PropertyScale {
+    pub const fn multiplier(self) -> i64 {
+        match self {
+            PropertyScale::Standard => 1,
+            PropertyScale::Medium => 3,
+            PropertyScale::Large => 8,
+        }
+    }
+
+    /// Bônus de aluguel por economia de escala (bps).
+    pub const fn rent_bonus_bps(self) -> i64 {
+        match self {
+            PropertyScale::Standard => 0,
+            PropertyScale::Medium => 600,  // +6%
+            PropertyScale::Large => 1_200, // +12%
+        }
+    }
+
+    /// Desconto no custo de reforma por economia de escala (bps).
+    pub const fn reno_discount_bps(self) -> i64 {
+        match self {
+            PropertyScale::Standard => 0,
+            PropertyScale::Medium => 1_000, // -10%
+            PropertyScale::Large => 2_000,  // -20%
+        }
+    }
+
+    /// Chance base trimestral de perder o inquilino (bps).
+    pub const fn tenant_leave_chance_bps(self) -> i64 {
+        match self {
+            PropertyScale::Standard => TENANT_LEAVE_CHANCE_BPS, // 10%
+            PropertyScale::Medium => 800,                       // 8%
+            PropertyScale::Large => 600,                        // 6%
         }
     }
 }
@@ -250,9 +326,23 @@ pub const fn reoccupy_chance_bps(tier: FitTier) -> i64 {
     }
 }
 
+/// Indica se um imóvel representa menos de 5% do patrimônio líquido atual
+/// (elegível ao bônus de liquidez para girar ativos pequenos do início).
+pub const fn is_small_exit_candidate(market_value_cents: i64, net_worth_cents: i64) -> bool {
+    if net_worth_cents <= 0 || market_value_cents <= 0 {
+        return false;
+    }
+    (market_value_cents as i128) * (SMALL_EXIT_NW_SHARE_DIVISOR as i128) < (net_worth_cents as i128)
+}
+
 /// Probabilidade trimestral (bps) de receber proposta espontânea de compra.
-/// Influenciada por Fit demográfico, condição física e aquecimento de preço da cidade.
-pub fn spontaneous_offer_chance_bps(tier: FitTier, condition: u8, price_mult_bps: i64) -> i64 {
+/// Influenciada por Fit demográfico, condição física, aquecimento de preço e giro de pequenos.
+pub fn spontaneous_offer_chance_bps(
+    tier: FitTier,
+    condition: u8,
+    price_mult_bps: i64,
+    small_exit_bonus: bool,
+) -> i64 {
     let base = match tier {
         FitTier::Ideal => 2_500,  // 25%
         FitTier::Medium => 1_500, // 15%
@@ -272,7 +362,13 @@ pub fn spontaneous_offer_chance_bps(tier: FitTier, condition: u8, price_mult_bps
     } else {
         (price_mult_bps - BPS_ONE) / 3
     };
-    (base + cond_delta + price_delta).clamp(300, 6_500)
+    let exit_delta = if small_exit_bonus {
+        SMALL_EXIT_OFFER_BONUS_BPS
+    } else {
+        0
+    };
+    let max_cap = if small_exit_bonus { 8_000 } else { 6_500 };
+    (base + cond_delta + price_delta + exit_delta).clamp(300, max_cap)
 }
 
 // ---------------------------------------------------------------------------

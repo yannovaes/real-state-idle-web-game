@@ -2,7 +2,7 @@ use crate::constants::{
     BPS_ONE, BROKERAGE_FEE_BPS, CITY_SPECS, CityId, FISCAL_FINE_BPS, FORCED_AUCTION_DISCOUNT_BPS,
     INFLATION_BPS, IPTU_MULT_MAX_BPS, IPTU_MULT_MIN_BPS, LAWSUIT_MAX_CONDITION, LOAN_INTEREST_NORMAL_BPS,
     LOAN_INTEREST_TIGHT_BPS, MAX_DEBT_TO_EQUITY_BPS, MEAN_REVERSION_BPS, MULT_MAX_BPS,
-    MULT_MIN_BPS, PropertyType, RENOVATION_COST_PER_PT_BPS, EXEMPLARY_RENT_BONUS_BPS, fit_bps,
+    MULT_MIN_BPS, PropertyScale, PropertyType, RENOVATION_COST_PER_PT_BPS, EXEMPLARY_RENT_BONUS_BPS, fit_bps,
 };
 
 /// Multiplica um valor em centavos por um fator em basis points (10_000 = 1,00x),
@@ -37,11 +37,17 @@ pub fn revert_multiplier_to_mean(mult_bps: i64) -> i64 {
 }
 
 /// Valor real de mercado do imóvel (considerando multiplicador da cidade e desgaste).
-pub fn property_market_value_cents(city: CityId, price_mult_bps: i64, condition: u8) -> i64 {
+pub fn property_market_value_cents(
+    city: CityId,
+    scale: PropertyScale,
+    price_mult_bps: i64,
+    condition: u8,
+) -> i64 {
     let spec = &CITY_SPECS[city.index()];
-    let macro_value = mul_bps(spec.base_price_cents, clamp_multiplier_bps(price_mult_bps));
+    let scaled_base = spec.base_price_cents * scale.multiplier();
+    let macro_value = mul_bps(scaled_base, clamp_multiplier_bps(price_mult_bps));
     let missing_pts = (100 - condition.min(100)) as i64;
-    let cond_discount = mul_bps(spec.base_price_cents, missing_pts * RENOVATION_COST_PER_PT_BPS);
+    let cond_discount = mul_bps(scaled_base, missing_pts * RENOVATION_COST_PER_PT_BPS);
     let land_floor = mul_bps(macro_value, 4_000); // piso de 40% (terreno)
     (macro_value - cond_discount).max(land_floor)
 }
@@ -67,11 +73,14 @@ pub fn forced_auction_net_cents(market_value_cents: i64) -> i64 {
 pub fn cycle_rent_cents(
     city: CityId,
     prop_type: PropertyType,
+    scale: PropertyScale,
     rent_mult_bps: i64,
     seasonal_delta_bps: i64,
 ) -> i64 {
     let spec = &CITY_SPECS[city.index()];
-    let with_fit = mul_bps(spec.base_rent_cents, fit_bps(city, prop_type));
+    let scaled_base = spec.base_rent_cents * scale.multiplier();
+    let with_scale_bonus = mul_bps(scaled_base, BPS_ONE + scale.rent_bonus_bps());
+    let with_fit = mul_bps(with_scale_bonus, fit_bps(city, prop_type));
     let effective_mult = clamp_multiplier_bps(rent_mult_bps + seasonal_delta_bps);
     mul_bps(with_fit, effective_mult)
 }
@@ -82,14 +91,14 @@ pub fn exemplary_rent_bonus_cents(rent_cents: i64) -> i64 {
 }
 
 /// IPTU cobrado no ciclo para um imóvel.
-pub fn cycle_iptu_cents(city: CityId, iptu_mult_bps: i64) -> i64 {
+pub fn cycle_iptu_cents(city: CityId, scale: PropertyScale, iptu_mult_bps: i64) -> i64 {
     let spec = &CITY_SPECS[city.index()];
-    let base_iptu = mul_bps(spec.base_price_cents, spec.iptu_base_bps);
+    let base_iptu = mul_bps(spec.base_price_cents * scale.multiplier(), spec.iptu_base_bps);
     mul_bps(base_iptu, clamp_iptu_multiplier_bps(iptu_mult_bps))
 }
 
 /// Custo para reformar o imóvel de `current` até `target` (0,35% do preço base por ponto).
-pub fn renovation_cost_cents(city: CityId, current: u8, target: u8) -> i64 {
+pub fn renovation_cost_cents(city: CityId, scale: PropertyScale, current: u8, target: u8) -> i64 {
     let from = current.min(100);
     let to = target.min(100);
     if to <= from {
@@ -97,7 +106,8 @@ pub fn renovation_cost_cents(city: CityId, current: u8, target: u8) -> i64 {
     }
     let spec = &CITY_SPECS[city.index()];
     let points = (to - from) as i64;
-    mul_bps(spec.base_price_cents, points * RENOVATION_COST_PER_PT_BPS)
+    let raw_cost = mul_bps(spec.base_price_cents * scale.multiplier(), points * RENOVATION_COST_PER_PT_BPS);
+    mul_bps(raw_cost, BPS_ONE - scale.reno_discount_bps())
 }
 
 /// Probabilidade (em bps) de Ação Judicial por ciclo quando `rented` e `condition <= 50`.
@@ -113,19 +123,19 @@ pub fn lawsuit_probability_bps(condition: u8) -> i64 {
 
 /// Valor da indenização judicial em centavos quando `condition <= 50`.
 /// Fórmula: Base * (0,20 + 0,30 * ((50 - C) / 50)).
-pub fn lawsuit_penalty_cents(city: CityId, condition: u8) -> i64 {
+pub fn lawsuit_penalty_cents(city: CityId, scale: PropertyScale, condition: u8) -> i64 {
     if condition > LAWSUIT_MAX_CONDITION {
         return 0;
     }
     let spec = &CITY_SPECS[city.index()];
     let d = (LAWSUIT_MAX_CONDITION - condition) as i64;
     let penalty_bps = 2_000 + (3_000 * d) / (LAWSUIT_MAX_CONDITION as i64);
-    mul_bps(spec.base_price_cents, penalty_bps)
+    mul_bps(spec.base_price_cents * scale.multiplier(), penalty_bps)
 }
 
 /// Multa fiscal / vistoria (8% do preço base para imóveis com condição <= 60).
-pub fn fiscal_fine_cents(city: CityId) -> i64 {
-    mul_bps(CITY_SPECS[city.index()].base_price_cents, FISCAL_FINE_BPS)
+pub fn fiscal_fine_cents(city: CityId, scale: PropertyScale) -> i64 {
+    mul_bps(CITY_SPECS[city.index()].base_price_cents * scale.multiplier(), FISCAL_FINE_BPS)
 }
 
 /// Juros do crédito imobiliário no ciclo (2,5% normal, 5,0% em Aperto Monetário).
@@ -164,36 +174,51 @@ mod tests {
 
     #[test]
     fn carteira_base_bate_centavos_da_planilha() {
-        // Aluguel Ideal com multiplicadores neutros (1,00x) e sem sazonalidade
-        assert_eq!(cycle_rent_cents(CityId::Universitaria, PropertyType::RepublicaStudio, BPS_ONE, 0), 227_500);
-        assert_eq!(cycle_rent_cents(CityId::Metropole, PropertyType::AptoSala, BPS_ONE, 0), 425_250);
-        assert_eq!(cycle_rent_cents(CityId::Suburbio, PropertyType::CasaSobrado, BPS_ONE, 0), 279_500);
-        assert_eq!(cycle_rent_cents(CityId::RuralAgro, PropertyType::ChacaraGalpao, BPS_ONE, 0), 189_000);
-        assert_eq!(cycle_rent_cents(CityId::Litoral, PropertyType::FlatVeraneio, BPS_ONE, 0), 364_500);
+        let std = PropertyScale::Standard;
+        assert_eq!(cycle_rent_cents(CityId::Universitaria, PropertyType::RepublicaStudio, std, BPS_ONE, 0), 227_500);
+        assert_eq!(cycle_rent_cents(CityId::Metropole, PropertyType::AptoSala, std, BPS_ONE, 0), 425_250);
+        assert_eq!(cycle_rent_cents(CityId::Suburbio, PropertyType::CasaSobrado, std, BPS_ONE, 0), 279_500);
+        assert_eq!(cycle_rent_cents(CityId::RuralAgro, PropertyType::ChacaraGalpao, std, BPS_ONE, 0), 189_000);
+        assert_eq!(cycle_rent_cents(CityId::Litoral, PropertyType::FlatVeraneio, std, BPS_ONE, 0), 364_500);
 
-        // IPTU trimestral com multiplicador neutro (1,00x)
-        assert_eq!(cycle_iptu_cents(CityId::Universitaria, BPS_ONE), 56_000);
-        assert_eq!(cycle_iptu_cents(CityId::Metropole, BPS_ONE), 121_000);
-        assert_eq!(cycle_iptu_cents(CityId::Suburbio, BPS_ONE), 58_500);
-        assert_eq!(cycle_iptu_cents(CityId::RuralAgro, BPS_ONE), 28_000);
-        assert_eq!(cycle_iptu_cents(CityId::Litoral, BPS_ONE), 95_000);
+        assert_eq!(cycle_iptu_cents(CityId::Universitaria, std, BPS_ONE), 56_000);
+        assert_eq!(cycle_iptu_cents(CityId::Metropole, std, BPS_ONE), 121_000);
+        assert_eq!(cycle_iptu_cents(CityId::Suburbio, std, BPS_ONE), 58_500);
+        assert_eq!(cycle_iptu_cents(CityId::RuralAgro, std, BPS_ONE), 28_000);
+        assert_eq!(cycle_iptu_cents(CityId::Litoral, std, BPS_ONE), 95_000);
 
-        // Reforma de +30 pts em imóvel de R$ 100k (Litoral) = R$ 10.500
-        assert_eq!(renovation_cost_cents(CityId::Litoral, 70, 100), 10_500 * BRL);
+        assert_eq!(renovation_cost_cents(CityId::Litoral, std, 70, 100), 10_500 * BRL);
+    }
+
+    #[test]
+    fn portes_aplicam_escala_e_economias_de_gestao() {
+        // Médio Porte (3x): +6% aluguel, -10% reforma
+        let rent_1x = cycle_rent_cents(CityId::Litoral, PropertyType::FlatVeraneio, PropertyScale::Standard, BPS_ONE, 0);
+        let rent_3x = cycle_rent_cents(CityId::Litoral, PropertyType::FlatVeraneio, PropertyScale::Medium, BPS_ONE, 0);
+        let rent_8x = cycle_rent_cents(CityId::Litoral, PropertyType::FlatVeraneio, PropertyScale::Large, BPS_ONE, 0);
+        assert_eq!(rent_3x, mul_bps(rent_1x * 3, 10_600));
+        assert_eq!(rent_8x, mul_bps(rent_1x * 8, 11_200));
+
+        let reno_1x = renovation_cost_cents(CityId::Litoral, PropertyScale::Standard, 80, 100);
+        let reno_3x = renovation_cost_cents(CityId::Litoral, PropertyScale::Medium, 80, 100);
+        let reno_8x = renovation_cost_cents(CityId::Litoral, PropertyScale::Large, 80, 100);
+        assert_eq!(reno_3x, mul_bps(reno_1x * 3, 9_000));
+        assert_eq!(reno_8x, mul_bps(reno_1x * 8, 8_000));
     }
 
     #[test]
     fn risco_juridico_quadratico_exato() {
+        let std = PropertyScale::Standard;
         assert_eq!(lawsuit_probability_bps(41), 0);
-        assert_eq!(lawsuit_probability_bps(40), 500);   // 5,00%
-        assert_eq!(lawsuit_probability_bps(30), 937);   // 9,37%
-        assert_eq!(lawsuit_probability_bps(20), 2_250); // 22,50%
-        assert_eq!(lawsuit_probability_bps(0), 7_500);  // 75,00%
+        assert_eq!(lawsuit_probability_bps(40), 500);
+        assert_eq!(lawsuit_probability_bps(30), 937);
+        assert_eq!(lawsuit_probability_bps(20), 2_250);
+        assert_eq!(lawsuit_probability_bps(0), 7_500);
 
-        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, 41), 0);
-        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, 40), 20_000 * BRL);
-        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, 20), 35_000 * BRL);
-        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, 0), 50_000 * BRL);
+        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, std, 41), 0);
+        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, std, 40), 20_000 * BRL);
+        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, std, 20), 35_000 * BRL);
+        assert_eq!(lawsuit_penalty_cents(CityId::Litoral, std, 0), 50_000 * BRL);
     }
 
     #[test]
@@ -213,10 +238,11 @@ mod tests {
 
     #[test]
     fn leilao_forcado_e_piso_de_condicao() {
-        // Imóvel de R$ 100k -> -25% (R$ 75k) -> -5% corretagem = R$ 71.250
         assert_eq!(forced_auction_net_cents(100_000 * BRL), 71_250 * BRL);
-        // Com condição 0, desconto seria 35% (R$ 65k), acima do piso de 40% (R$ 40k)
-        assert_eq!(property_market_value_cents(CityId::Litoral, BPS_ONE, 0), 65_000 * BRL);
+        assert_eq!(
+            property_market_value_cents(CityId::Litoral, PropertyScale::Standard, BPS_ONE, 0),
+            65_000 * BRL
+        );
     }
 
     #[test]

@@ -2,8 +2,8 @@ use serde::Serialize;
 
 use crate::ENGINE_VERSION;
 use crate::constants::{
-    CityId, FitTier, ForecastKind, PropertyType, Reliability, Season, INITIAL_CASH_CENTS, RUSH_TARGET_NET_WORTH_CENTS, TOTAL_CYCLES, fit_bps,
-    fit_tier, forecast_spec, spontaneous_offer_chance_bps, season_for_cycle, seasonal_rent_delta_bps,
+    CityId, FitTier, ForecastKind, PropertyScale, PropertyType, Reliability, Season, INITIAL_CASH_CENTS, RUSH_TARGET_NET_WORTH_CENTS, TOTAL_CYCLES, fit_bps,
+    fit_tier, forecast_spec, is_small_exit_candidate, spontaneous_offer_chance_bps, season_for_cycle, seasonal_rent_delta_bps,
 };
 use crate::state::{
     ActiveEffect, CycleEvent, GameMode, GameState, GameStatus, HistoryPoint, MarketOffer,
@@ -35,6 +35,7 @@ pub struct PropertyView {
     pub id: u32,
     pub city: CityId,
     pub prop_type: PropertyType,
+    pub scale: PropertyScale,
     pub fit_tier: FitTier,
     pub fit_bps: i64,
     pub purchase_price_cents: i64,
@@ -49,6 +50,7 @@ pub struct PropertyView {
     pub estimated_rent_cents: i64,
     pub estimated_iptu_cents: i64,
     pub offer_chance_bps: i64,
+    pub small_exit_bonus: bool,
     pub liquidate_net_cents: i64,
 }
 
@@ -113,7 +115,7 @@ impl GameState {
                     seasonal_rent_delta_bps: seasonal,
                     vacancy_extra_bps: self.city_vacancy_extra_bps(c.id),
                     wear_per_cycle: spec.wear_per_cycle,
-                    estimated_iptu_cents: cycle_iptu_cents(c.id, self.city_iptu_mult_bps(c.id)),
+                    estimated_iptu_cents: cycle_iptu_cents(c.id, PropertyScale::Standard, self.city_iptu_mult_bps(c.id)),
                 }
             })
             .collect();
@@ -127,32 +129,42 @@ impl GameState {
                     self.cities[p.city.index()].rent_mult_bps + self.city_rent_effect_bps(p.city),
                 );
                 let seasonal = seasonal_rent_delta_bps(p.city, self.cycle);
+                let market_val = self.property_market_value(p);
+                let small_exit = is_small_exit_candidate(market_val, self.net_worth_cents);
                 PropertyView {
                     id: p.id,
                     city: p.city,
                     prop_type: p.prop_type,
+                    scale: p.scale,
                     fit_tier: tier,
                     fit_bps: fit_bps(p.city, p.prop_type),
                     purchase_price_cents: p.purchase_price_cents,
-                    market_value_cents: self.property_market_value(p),
+                    market_value_cents: market_val,
                     condition: p.condition,
                     status: p.status,
                     pending_offer_price_cents: p.pending_offer_price_cents,
                     acquired_cycle: p.acquired_cycle,
-                    renovate_to_100_cost_cents: renovation_cost_cents(p.city, p.condition, 100),
+                    renovate_to_100_cost_cents: renovation_cost_cents(p.city, p.scale, p.condition, 100),
                     lawsuit_prob_bps: if p.status == PropertyStatus::Rented {
                         lawsuit_probability_bps(p.condition)
                     } else {
                         0
                     },
-                    lawsuit_penalty_cents: lawsuit_penalty_cents(p.city, p.condition),
-                    estimated_rent_cents: cycle_rent_cents(p.city, p.prop_type, rent_mult, seasonal),
+                    lawsuit_penalty_cents: lawsuit_penalty_cents(p.city, p.scale, p.condition),
+                    estimated_rent_cents: cycle_rent_cents(p.city, p.prop_type, p.scale, rent_mult, seasonal),
                     estimated_iptu_cents: cycle_iptu_cents(
                         p.city,
+                        p.scale,
                         self.city_iptu_mult_bps(p.city),
                     ),
-                    offer_chance_bps: spontaneous_offer_chance_bps(tier, p.condition, self.cities[p.city.index()].price_mult_bps),
-                    liquidate_net_cents: forced_auction_net_cents(self.property_market_value(p)),
+                    offer_chance_bps: spontaneous_offer_chance_bps(
+                        tier,
+                        p.condition,
+                        self.cities[p.city.index()].price_mult_bps,
+                        small_exit,
+                    ),
+                    small_exit_bonus: small_exit,
+                    liquidate_net_cents: forced_auction_net_cents(market_val),
                 }
             })
             .collect();

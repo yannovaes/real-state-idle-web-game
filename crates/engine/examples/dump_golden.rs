@@ -70,14 +70,14 @@ fn simulate_full_coverage(seed: u64, mode: GameMode) -> (Vec<Action>, RunSummary
         }
 
         // 4. Reforma imóveis abaixo de 70%
-        let to_reno: Vec<(u32, engine::constants::CityId, u8)> = state
+        let to_reno: Vec<(u32, engine::constants::CityId, engine::constants::PropertyScale, u8)> = state
             .properties
             .iter()
             .filter(|p| p.condition <= 70)
-            .map(|p| (p.id, p.city, p.condition))
+            .map(|p| (p.id, p.city, p.scale, p.condition))
             .collect();
-        for (id, city, cond) in to_reno {
-            let cost = renovation_cost_cents(city, cond, 100);
+        for (id, city, scale, cond) in to_reno {
+            let cost = renovation_cost_cents(city, scale, cond, 100);
             if state.cash_cents >= cost {
                 let act = Action::Renovate {
                     prop_id: id,

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { LastCycleTransition } from '../hooks/useGameSession';
 import type { CycleEvent, PropertyView } from '../lib/engine';
-import { CITY_LABELS, formatBRL, PROPERTY_TYPE_LABELS } from '../lib/format';
+import { CITY_LABELS, formatBRL, getScaledPropertyName } from '../lib/format';
 
 interface TopAlertsBarProps {
   cycle: number;
@@ -21,8 +21,13 @@ interface TopAlertsBarProps {
   onFocusProperty: (propId: number) => void;
 }
 
-function shortPropLabel(prop: { id: number; prop_type: PropertyView['prop_type']; city: PropertyView['city'] }): string {
-  return `#${prop.id} ${PROPERTY_TYPE_LABELS[prop.prop_type]} (${CITY_LABELS[prop.city]})`;
+function shortPropLabel(prop: {
+  id: number;
+  prop_type: PropertyView['prop_type'];
+  city: PropertyView['city'];
+  scale?: PropertyView['scale'];
+}): string {
+  return `#${prop.id} ${getScaledPropertyName(prop.prop_type, prop.scale ?? 'standard')} (${CITY_LABELS[prop.city]})`;
 }
 
 export function TopAlertsBar({

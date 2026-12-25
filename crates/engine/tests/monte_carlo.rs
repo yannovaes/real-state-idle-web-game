@@ -10,15 +10,15 @@ fn run_diversified_passive(seed: u64) -> (GameState, Vec<Action>) {
 
     while state.status == GameStatus::Active {
         // 1. Reforma preventivamente antes de cair na zona de processo (<= 50)
-        let to_renovate: Vec<(u32, engine::constants::CityId, u8)> = state
+        let to_renovate: Vec<(u32, engine::constants::CityId, engine::constants::PropertyScale, u8)> = state
             .properties
             .iter()
             .filter(|p| p.condition <= 58)
-            .map(|p| (p.id, p.city, p.condition))
+            .map(|p| (p.id, p.city, p.scale, p.condition))
             .collect();
 
-        for (id, city, cond) in to_renovate {
-            let cost = renovation_cost_cents(city, cond, 100);
+        for (id, city, scale, cond) in to_renovate {
+            let cost = renovation_cost_cents(city, scale, cond, 100);
             if state.cash_cents >= cost {
                 let act = Action::Renovate {
                     prop_id: id,
@@ -91,14 +91,14 @@ fn run_diversified_active(seed: u64) -> (GameState, Vec<Action>) {
         }
 
         // 3. Reforma antes de entrar na faixa de multa fiscal (<= 60)
-        let to_renovate: Vec<(u32, engine::constants::CityId, u8)> = state
+        let to_renovate: Vec<(u32, engine::constants::CityId, engine::constants::PropertyScale, u8)> = state
             .properties
             .iter()
             .filter(|p| p.condition <= 62)
-            .map(|p| (p.id, p.city, p.condition))
+            .map(|p| (p.id, p.city, p.scale, p.condition))
             .collect();
-        for (id, city, cond) in to_renovate {
-            let cost = renovation_cost_cents(city, cond, 100);
+        for (id, city, scale, cond) in to_renovate {
+            let cost = renovation_cost_cents(city, scale, cond, 100);
             if state.cash_cents >= cost {
                 let act = Action::Renovate {
                     prop_id: id,
@@ -188,14 +188,14 @@ fn run_leveraged_speculator(seed: u64) -> (GameState, Vec<Action>) {
         }
 
         // 4. Reforma antes de entrar em risco de processo (<= 52)
-        let to_renovate: Vec<(u32, engine::constants::CityId, u8)> = state
+        let to_renovate: Vec<(u32, engine::constants::CityId, engine::constants::PropertyScale, u8)> = state
             .properties
             .iter()
             .filter(|p| p.condition <= 52)
-            .map(|p| (p.id, p.city, p.condition))
+            .map(|p| (p.id, p.city, p.scale, p.condition))
             .collect();
-        for (id, city, cond) in to_renovate {
-            let cost = renovation_cost_cents(city, cond, 100);
+        for (id, city, scale, cond) in to_renovate {
+            let cost = renovation_cost_cents(city, scale, cond, 100);
             if state.cash_cents >= cost {
                 let act = Action::Renovate {
                     prop_id: id,

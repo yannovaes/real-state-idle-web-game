@@ -1,23 +1,25 @@
-import { Check, Landmark, Sparkles, Tag } from 'lucide-react';
-import type { Action, CityView, FitTier, MarketOffer } from '../lib/engine';
+import { Building2, Check, Landmark, Sparkles, Tag } from 'lucide-react';
+import type { Action, CityView, FitTier, MarketOffer, PropertyScale } from '../lib/engine';
 import {
   CITY_LABELS,
   FIT_TIER_LABELS,
   formatBRL,
   formatPercentBps,
-  PROPERTY_TYPE_LABELS,
+  getScaledPropertyName,
+  PROPERTY_SCALE_META,
 } from '../lib/format';
 
 interface MarketPanelProps {
   cycle: number;
   cashCents: number;
+  netWorthCents?: number;
   availableCreditCents: number;
   creditTight: boolean;
   isActive: boolean;
   offers: MarketOffer[];
   cities: CityView[];
   onAction: (action: Action) => boolean;
-  onRequestCredit: (shortfallCents: number) => void;
+  onRequestCredit?: (shortfallCents: number) => void;
 }
 
 const FIT_BADGE: Record<FitTier, string> = {
@@ -26,9 +28,22 @@ const FIT_BADGE: Record<FitTier, string> = {
   bad: 'border-rose-500/35 bg-rose-500/15 text-rose-300',
 };
 
+const SCALE_BADGE: Record<PropertyScale, string> = {
+  standard: 'border-slate-700 bg-slate-800/80 text-slate-300',
+  medium: 'border-sky-500/45 bg-sky-500/15 text-sky-200',
+  large: 'border-amber-400/50 bg-amber-500/20 text-amber-200',
+};
+
+const SCALE_CARD_BORDER: Record<PropertyScale, string> = {
+  standard: 'border-slate-800 bg-slate-950/75 hover:border-slate-700',
+  medium: 'border-sky-500/35 bg-slate-950/85 hover:border-sky-400/60',
+  large: 'border-amber-500/45 bg-amber-950/15 hover:border-amber-400/70',
+};
+
 export function MarketPanel({
   cycle,
   cashCents,
+  netWorthCents = 0,
   availableCreditCents,
   creditTight,
   isActive,
@@ -43,6 +58,13 @@ export function MarketPanel({
     }
   };
 
+  const nextScaleHint =
+    netWorthCents < 650_000 * 100
+      ? 'Médio Porte (3×) desbloqueia com R$ 650k de patrimônio'
+      : netWorthCents < 1_500_000 * 100
+        ? 'Médio Porte (3×) ativo • Grande Porte (8×) desbloqueia em R$ 1,5M'
+        : 'Todos os portes ativos (3× e 8× com bônus de escala)';
+
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -53,7 +75,10 @@ export function MarketPanel({
               Feirão Inicial
             </span>
           )}
-          <span>Imóveis comprados já chegam em 100% de condição e alugados.</span>
+          <span className="inline-flex items-center gap-1 text-slate-300">
+            <Building2 className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+            {nextScaleHint}
+          </span>
         </div>
         <span className="text-xs text-slate-400">
           Poder de compra total:{' '}
@@ -65,6 +90,7 @@ export function MarketPanel({
       <div className="grid gap-3 md:grid-cols-2">
         {offers.map((offer) => {
           const city = cities.find((c) => c.id === offer.city);
+          const scaleMeta = PROPERTY_SCALE_META[offer.scale ?? 'standard'];
           const canAfford = cashCents >= offer.price_cents;
           const shortfall = Math.max(0, offer.price_cents - cashCents);
           const creditCovers = !canAfford && shortfall <= availableCreditCents;
@@ -73,12 +99,19 @@ export function MarketPanel({
 
           const estRent = city
             ? Math.floor(
-                (Math.floor((city.base_rent_cents * offer.fit_bps) / 10_000) *
+                (Math.floor(
+                  (Math.floor(
+                    (city.base_rent_cents * scaleMeta.multiplier * (10_000 + scaleMeta.rentBonusBps)) /
+                      10_000,
+                  ) *
+                    offer.fit_bps) /
+                    10_000,
+                ) *
                   city.effective_rent_mult_bps) /
                   10_000,
               )
             : 0;
-          const estIptu = city?.estimated_iptu_cents ?? 0;
+          const estIptu = (city?.estimated_iptu_cents ?? 0) * scaleMeta.multiplier;
           const netReturnCents = estRent - estIptu;
           const netYieldBps =
             offer.price_cents > 0 ? Math.round((netReturnCents * 10_000) / offer.price_cents) : 0;
@@ -89,15 +122,25 @@ export function MarketPanel({
               className={`rounded-xl border p-3.5 flex flex-col justify-between gap-3 transition ${
                 offer.sold
                   ? 'border-slate-800/70 bg-slate-950/40 opacity-55'
-                  : 'border-slate-800 bg-slate-950/75 hover:border-slate-700'
+                  : SCALE_CARD_BORDER[offer.scale ?? 'standard']
               }`}
             >
               <div className="space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="text-sm font-bold text-white">
-                      {PROPERTY_TYPE_LABELS[offer.prop_type]}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm font-bold text-white">
+                        {getScaledPropertyName(offer.prop_type, offer.scale)}
+                      </p>
+                      {offer.scale !== 'standard' && (
+                        <span
+                          title={`Porte ${scaleMeta.label}: +${scaleMeta.rentBonusBps / 100}% aluguel, -${scaleMeta.renoDiscountBps / 100}% custo de reforma e apenas ${scaleMeta.leaveChancePct}% chance de saída de inquilino/trim.`}
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-bold cursor-help ${SCALE_BADGE[offer.scale]}`}
+                        >
+                          {scaleMeta.label}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-slate-400">{CITY_LABELS[offer.city]}</p>
                   </div>
                   <span
@@ -107,6 +150,15 @@ export function MarketPanel({
                     {FIT_TIER_LABELS[offer.fit_tier]}
                   </span>
                 </div>
+
+                {offer.scale !== 'standard' && (
+                  <div className="rounded-lg border border-sky-500/25 bg-sky-500/10 px-2.5 py-1 text-[11px] text-sky-200 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="font-semibold">Economia de escala:</span>
+                    <span>+{scaleMeta.rentBonusBps / 100}% aluguel</span>
+                    <span>• -{scaleMeta.renoDiscountBps / 100}% reforma</span>
+                    <span>• {scaleMeta.leaveChancePct}% saída inquilino</span>
+                  </div>
+                )}
 
                 <div className="flex items-baseline justify-between gap-2">
                   <div>

@@ -4,8 +4,8 @@ use crate::constants::{
     FLASH_FLOOD_CITY_WEIGHTS, FLOOD_CITY_WEIGHTS, FORECAST_SPECS, ForecastKind,
     INITIAL_CASH_CENTS, LAST_FORECAST_CYCLE, MASS_DEFAULT_PROP_CHANCE_BPS,
     RUMOR_PRICING_BPS, RUSH_MAX_CYCLES, RUSH_TARGET_NET_WORTH_CENTS, SURPRISE_SPECS, SurpriseKind,
-    TENANT_LEAVE_CHANCE_BPS, TOTAL_CYCLES, fit_bps, fit_tier, forecast_spec,
-    forecast_weight_for_cycle, reoccupy_chance_bps, spontaneous_offer_chance_bps,
+    TOTAL_CYCLES, fit_bps, fit_tier, forecast_spec,
+    forecast_weight_for_cycle, is_small_exit_candidate, reoccupy_chance_bps, spontaneous_offer_chance_bps,
     seasonal_rent_delta_bps, surprise_chance_bps,
 };
 use crate::market::{generate_market_offers, generate_sale_offer_cents};
@@ -45,6 +45,7 @@ impl GameState {
             cash_cents: INITIAL_CASH_CENTS,
             debt_cents: 0,
             net_worth_cents: INITIAL_CASH_CENTS,
+            cycle_start_net_worth_cents: INITIAL_CASH_CENTS,
             next_prop_id: 1,
             next_forecast_id: 1,
             cities,
@@ -71,7 +72,7 @@ impl GameState {
     }
 
     pub fn current_offers(&self) -> Vec<MarketOffer> {
-        generate_market_offers(self.seed, self.cycle, &self.cities, &self.bought_offer_indices)
+        generate_market_offers(self.seed, self.cycle, &self.cities, &self.bought_offer_indices, self.cycle_start_net_worth_cents)
     }
 
     pub fn city_rent_effect_bps(&self, city: CityId) -> i64 {
@@ -107,6 +108,7 @@ impl GameState {
     pub fn property_market_value(&self, prop: &Property) -> i64 {
         property_market_value_cents(
             prop.city,
+            prop.scale,
             self.cities[prop.city.index()].price_mult_bps,
             prop.condition,
         )
@@ -169,6 +171,7 @@ impl GameState {
             id,
             city: offer.city,
             prop_type: offer.prop_type,
+            scale: offer.scale,
             purchase_price_cents: offer.price_cents,
             condition: 100,
             status: PropertyStatus::Rented,
@@ -194,7 +197,7 @@ impl GameState {
         if target_condition <= current {
             return Err(GameError::InvalidTargetCondition);
         }
-        let cost = renovation_cost_cents(self.properties[prop_idx].city, current, target_condition);
+        let cost = renovation_cost_cents(self.properties[prop_idx].city, self.properties[prop_idx].scale, current, target_condition);
         if self.cash_cents < cost {
             return Err(GameError::InsufficientCash);
         }
@@ -216,6 +219,7 @@ impl GameState {
         let prop = self.properties.remove(prop_idx);
         let market_val = property_market_value_cents(
             prop.city,
+            prop.scale,
             self.cities[prop.city.index()].price_mult_bps,
             prop.condition,
         );
@@ -230,7 +234,7 @@ impl GameState {
             amount_cents: proceeds,
             description: format!(
                 "{} liquidado imediatamente (-25% deságio + 5% corretagem)",
-                prop.prop_type.display_name()
+                prop.prop_type.scaled_display_name(prop.scale)
             ),
         });
         self.recompute_net_worth(false);
@@ -258,7 +262,7 @@ impl GameState {
                 city: Some(prop.city),
                 prop_id: Some(prop.id),
                 amount_cents: net,
-                description: format!("{} vendido (líquido pós-corretagem)", prop.prop_type.display_name()),
+                description: format!("{} vendido (líquido pós-corretagem)", prop.prop_type.scaled_display_name(prop.scale)),
             });
             self.recompute_net_worth(false);
         } else {
@@ -361,7 +365,7 @@ impl GameState {
                         .unwrap_or(100);
                     let lawsuit_prob = lawsuit_probability_bps(start_cond);
                     if lawsuit_prob > 0 && rng.chance_bps(lawsuit_prob) {
-                        let penalty = lawsuit_penalty_cents(city, start_cond);
+                        let penalty = lawsuit_penalty_cents(city, self.properties[idx].scale, start_cond);
                         self.cash_cents -= penalty;
                         self.stats.total_lawsuits_paid_cents += penalty;
                         self.stats.lawsuits_count += 1;
@@ -388,7 +392,7 @@ impl GameState {
                             rent_bonus_ids.push(prop_id);
                         }
                     } else {
-                        let leave_chance = (TENANT_LEAVE_CHANCE_BPS + vacancy_extra).clamp(0, BPS_ONE);
+                        let leave_chance = (self.properties[idx].scale.tenant_leave_chance_bps() + vacancy_extra).clamp(0, BPS_ONE);
                         if rng.chance_bps(leave_chance) {
                             self.properties[idx].status = PropertyStatus::Vacant;
                             self.last_cycle_events.push(CycleEvent {
@@ -419,7 +423,7 @@ impl GameState {
 
         for prop in &self.properties {
             let iptu_mult = self.city_iptu_mult_bps(prop.city);
-            cycle_iptu_total += cycle_iptu_cents(prop.city, iptu_mult);
+            cycle_iptu_total += cycle_iptu_cents(prop.city, prop.scale, iptu_mult);
 
             if prop.status == PropertyStatus::Rented && !skip_rent_ids.contains(&prop.id) {
                 let rent_mult = clamp_multiplier_bps(
@@ -427,7 +431,7 @@ impl GameState {
                         + self.city_rent_effect_bps(prop.city),
                 );
                 let seasonal = seasonal_rent_delta_bps(prop.city, self.cycle);
-                let mut rent = cycle_rent_cents(prop.city, prop.prop_type, rent_mult, seasonal);
+                let mut rent = cycle_rent_cents(prop.city, prop.prop_type, prop.scale, rent_mult, seasonal);
                 if rent_bonus_ids.contains(&prop.id) {
                     rent += exemplary_rent_bonus_cents(rent);
                 }
@@ -461,6 +465,7 @@ impl GameState {
             let victim = self.properties.remove(victim_idx);
             let market_val = property_market_value_cents(
                 victim.city,
+                victim.scale,
                 self.cities[victim.city.index()].price_mult_bps,
                 victim.condition,
             );
@@ -476,7 +481,7 @@ impl GameState {
                 amount_cents: proceeds,
                 description: format!(
                     "Leilão judicial forçado de {} (deságio -25% + corretagem)",
-                    victim.prop_type.display_name()
+                    victim.prop_type.scaled_display_name(victim.scale)
                 ),
             });
         }
@@ -523,11 +528,14 @@ impl GameState {
             self.properties[idx].pending_offer_price_cents = None;
             let city = self.properties[idx].city;
             let prop_type = self.properties[idx].prop_type;
+            let scale = self.properties[idx].scale;
             let condition = self.properties[idx].condition;
             let price_mult = self.cities[city.index()].price_mult_bps;
             let tier = fit_tier(city, prop_type);
-            if rng.chance_bps(spontaneous_offer_chance_bps(tier, condition, price_mult)) {
-                let offer = generate_sale_offer_cents(&mut rng, city, price_mult, condition);
+            let market_val = property_market_value_cents(city, scale, price_mult, condition);
+            let small_exit = is_small_exit_candidate(market_val, self.net_worth_cents);
+            if rng.chance_bps(spontaneous_offer_chance_bps(tier, condition, price_mult, small_exit)) {
+                let offer = generate_sale_offer_cents(&mut rng, city, scale, price_mult, condition);
                 self.properties[idx].pending_offer_price_cents = Some(offer);
             }
         }
@@ -545,6 +553,7 @@ impl GameState {
 
         self.cycle += 1;
         self.bought_offer_indices.clear();
+        self.cycle_start_net_worth_cents = self.net_worth_cents;
 
         if self.mode.is_endless() || self.cycle <= LAST_FORECAST_CYCLE {
             self.announce_forecast(&mut rng);
@@ -720,7 +729,7 @@ impl GameState {
                     let city = self.properties[idx].city;
                     let prop = &mut self.properties[idx];
                     prop.condition = apply_condition_delta(prop.condition, spec.condition_delta);
-                    let desc = format!("{} em {}", spec.label, prop.prop_type.display_name());
+                    let desc = format!("{} em {}", spec.label, prop.prop_type.scaled_display_name(prop.scale));
                     self.push_surprise_log(Some(city), 0, &desc);
                 }
             }
@@ -729,7 +738,7 @@ impl GameState {
                 let mut total_fine = 0i64;
                 for prop in &self.properties {
                     if prop.condition <= FISCAL_FINE_MAX_CONDITION {
-                        let fine = fiscal_fine_cents(prop.city);
+                        let fine = fiscal_fine_cents(prop.city, prop.scale);
                         total_fine += fine;
                         fined.push((prop.id, prop.city, fine));
                     }
@@ -841,6 +850,7 @@ impl GameState {
         for prop in &self.properties {
             let market_val = property_market_value_cents(
                 prop.city,
+                prop.scale,
                 self.cities[prop.city.index()].price_mult_bps,
                 prop.condition,
             );

@@ -1,4 +1,4 @@
-import type { CityId, FitTier, PropertyType, Season } from './engine';
+import type { CityId, FitTier, PropertyScale, PropertyType, Season } from './engine';
 
 const brlFormatter = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
@@ -79,4 +79,75 @@ const ERROR_MESSAGES: Record<string, string> = {
 
 export function formatErrorMessage(code: string): string {
   return ERROR_MESSAGES[code] ?? `Erro inesperado: ${code}`;
+}
+
+export interface PropertyScaleMeta {
+  multiplier: number;
+  label: string;
+  shortLabel: string;
+  rentBonusBps: number;
+  renoDiscountBps: number;
+  leaveChancePct: number;
+}
+
+export const PROPERTY_SCALE_META: Record<PropertyScale, PropertyScaleMeta> = {
+  standard: {
+    multiplier: 1,
+    label: 'Padrão (1×)',
+    shortLabel: '1×',
+    rentBonusBps: 0,
+    renoDiscountBps: 0,
+    leaveChancePct: 10,
+  },
+  medium: {
+    multiplier: 3,
+    label: 'Médio Porte (3×)',
+    shortLabel: '3×',
+    rentBonusBps: 600,
+    renoDiscountBps: 1_000,
+    leaveChancePct: 8,
+  },
+  large: {
+    multiplier: 8,
+    label: 'Grande Porte (8×)',
+    shortLabel: '8×',
+    rentBonusBps: 1_200,
+    renoDiscountBps: 2_000,
+    leaveChancePct: 6,
+  },
+};
+
+const SCALED_PROPERTY_NAMES: Record<PropertyType, Record<PropertyScale, string>> = {
+  republica_studio: {
+    standard: 'República / Studio',
+    medium: 'Residencial Estudantil',
+    large: 'Prédio Universitário',
+  },
+  apto_sala: {
+    standard: 'Apto / Sala',
+    medium: 'Andar Corporativo',
+    large: 'Torre Comercial',
+  },
+  casa_sobrado: {
+    standard: 'Casa / Sobrado',
+    medium: 'Condomínio de Casas',
+    large: 'Loteamento Residencial',
+  },
+  chacara_galpao: {
+    standard: 'Chácara / Galpão',
+    medium: 'Fazenda / Galpão Log.',
+    large: 'Complexo Agro',
+  },
+  flat_veraneio: {
+    standard: 'Flat / Veraneio',
+    medium: 'Pousada / Aparthotel',
+    large: 'Resort Boutique',
+  },
+};
+
+export function getScaledPropertyName(
+  propType: PropertyType,
+  scale: PropertyScale = 'standard',
+): string {
+  return SCALED_PROPERTY_NAMES[propType]?.[scale] ?? PROPERTY_TYPE_LABELS[propType];
 }

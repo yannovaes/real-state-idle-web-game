@@ -10,6 +10,7 @@ export type PropertyType =
   | 'casa_sobrado'
   | 'chacara_galpao'
   | 'flat_veraneio';
+export type PropertyScale = 'standard' | 'medium' | 'large';
 export type FitTier = 'ideal' | 'medium' | 'bad';
 export type PropertyStatus = 'rented' | 'vacant';
 export type Reliability = 'rumor' | 'trend' | 'alert';
@@ -42,6 +43,7 @@ export interface MarketOffer {
   index: number;
   city: CityId;
   prop_type: PropertyType;
+  scale: PropertyScale;
   fit_tier: FitTier;
   fit_bps: number;
   market_value_cents: number;
@@ -54,6 +56,7 @@ export interface PropertyView {
   id: number;
   city: CityId;
   prop_type: PropertyType;
+  scale: PropertyScale;
   fit_tier: FitTier;
   fit_bps: number;
   purchase_price_cents: number;
@@ -68,6 +71,7 @@ export interface PropertyView {
   estimated_rent_cents: number;
   estimated_iptu_cents: number;
   offer_chance_bps: number;
+  small_exit_bonus: boolean;
   liquidate_net_cents: number;
 }
 

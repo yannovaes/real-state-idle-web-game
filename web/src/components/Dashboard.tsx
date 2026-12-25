@@ -209,6 +209,7 @@ export function Dashboard({
               <MarketPanel
                 cycle={snapshot.cycle}
                 cashCents={snapshot.cash_cents}
+                netWorthCents={snapshot.net_worth_cents}
                 availableCreditCents={availableCredit}
                 creditTight={snapshot.credit_tight}
                 isActive={isActive}

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::constants::{
-    BPS_ONE, CITY_COUNT, CityId, FitTier, ForecastKind, PropertyType, Reliability,
+    BPS_ONE, CITY_COUNT, CityId, FitTier, ForecastKind, INITIAL_CASH_CENTS, PropertyScale, PropertyType, Reliability,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +76,8 @@ pub struct Property {
     pub id: u32,
     pub city: CityId,
     pub prop_type: PropertyType,
+    #[serde(default)]
+    pub scale: PropertyScale,
     pub purchase_price_cents: i64,
     pub condition: u8,
     pub status: PropertyStatus,
@@ -135,6 +137,8 @@ pub struct MarketOffer {
     pub index: u8,
     pub city: CityId,
     pub prop_type: PropertyType,
+    #[serde(default)]
+    pub scale: PropertyScale,
     pub fit_tier: FitTier,
     pub fit_bps: i64,
     pub market_value_cents: i64,
@@ -180,6 +184,8 @@ pub struct GameState {
     pub cash_cents: i64,
     pub debt_cents: i64,
     pub net_worth_cents: i64,
+    #[serde(default = "default_cycle_start_nw")]
+    pub cycle_start_net_worth_cents: i64,
     pub next_prop_id: u32,
     pub next_forecast_id: u32,
     pub cities: [CityState; CITY_COUNT],
@@ -226,3 +232,7 @@ impl std::fmt::Display for GameError {
 }
 
 impl std::error::Error for GameError {}
+
+fn default_cycle_start_nw() -> i64 {
+    INITIAL_CASH_CENTS
+}
