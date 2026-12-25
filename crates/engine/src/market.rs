@@ -13,7 +13,7 @@ const MARKET_SALT: u64 = 0x4D4B_5401_9E37_79B9;
 /// Gera as ofertas disponíveis no ciclo atual (sem alterar o RNG principal).
 pub fn generate_market_offers(
     seed: u64,
-    cycle: u8,
+    cycle: u16,
     cities: &[CityState; CITY_COUNT],
     bought_indices: &[u8],
 ) -> Vec<MarketOffer> {

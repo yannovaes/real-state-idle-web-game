@@ -1,4 +1,4 @@
-import { CheckCircle2, RotateCcw, ShieldAlert, Trophy } from 'lucide-react';
+import { CheckCircle2, Flame, RotateCcw, ShieldAlert, Trophy } from 'lucide-react';
 import type { CycleHistoryPoint, PersistedMatch, SubmissionState } from '../hooks/useGameSession';
 import type { GameSnapshot } from '../lib/engine';
 import { formatBRL } from '../lib/format';
@@ -25,36 +25,58 @@ export function PostMatchReport({
   onOpenLeaderboard,
   onLeave,
 }: PostMatchReportProps) {
+  const isRush = snapshot.mode === 'rush_5m';
   const roiPct = ((snapshot.net_worth_cents - INITIAL_CENTS) / INITIAL_CENTS) * 100;
+  const yearsLabel = (snapshot.cycle / 4).toFixed(1).replace('.', ',');
   const s = snapshot.stats;
+
+  const headline =
+    snapshot.status === 'won'
+      ? isRush
+        ? `Vitória na Corrida 5M — R$ 5.000.000 atingidos em ${snapshot.cycle} trimestres (${yearsLabel} anos)`
+        : 'Vitória — Meta de 10 anos atingida'
+      : snapshot.status === 'bankrupt'
+        ? `Falência no Trimestre ${snapshot.cycle} — Abaixo de R$ 300.000`
+        : isRush
+          ? `Limite atingido no Trimestre ${snapshot.cycle} — Meta de R$ 5.000.000 não alcançada`
+          : 'Derrota — Meta de R$ 500.000 não alcançada';
 
   return (
     <section
       className={`rounded-2xl border p-5 space-y-5 ${
         snapshot.status === 'won'
-          ? 'border-emerald-500/40 bg-emerald-950/20'
+          ? isRush
+            ? 'border-rose-500/45 bg-rose-950/20'
+            : 'border-emerald-500/40 bg-emerald-950/20'
           : 'border-rose-500/40 bg-rose-950/20'
       }`}
     >
       {/* Topo */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
-          <p className="text-xs font-bold uppercase tracking-wider text-slate-300">
-            {snapshot.status === 'won'
-              ? 'Vitória — Meta de 10 anos atingida'
-              : snapshot.status === 'bankrupt'
-                ? `Falência no Trimestre ${snapshot.cycle} — Abaixo de R$ 300.000`
-                : 'Derrota — Meta de R$ 500.000 não alcançada'}
-          </p>
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-300">{headline}</p>
           <div className="flex flex-wrap items-baseline gap-3">
             <h2 className="text-2xl sm:text-3xl font-bold text-white flex items-center gap-2">
-              <Trophy
-                className={`h-6 w-6 ${
-                  snapshot.status === 'won' ? 'text-amber-400' : 'text-slate-400'
-                }`}
-              />
-              {formatBRL(snapshot.net_worth_cents)}
+              {isRush && snapshot.status === 'won' ? (
+                <Flame className="h-6 w-6 text-rose-400" />
+              ) : (
+                <Trophy
+                  className={`h-6 w-6 ${
+                    snapshot.status === 'won' ? 'text-amber-400' : 'text-slate-400'
+                  }`}
+                />
+              )}
+              {isRush && snapshot.status === 'won'
+                ? `${snapshot.cycle} Trimestres`
+                : formatBRL(snapshot.net_worth_cents)}
             </h2>
+
+            {isRush && snapshot.status === 'won' && (
+              <span className="rounded-md bg-emerald-500/20 px-2.5 py-0.5 text-xs font-bold text-emerald-300">
+                {formatBRL(snapshot.net_worth_cents)}
+              </span>
+            )}
+
             <span
               className={`rounded-md px-2 py-0.5 text-xs font-bold ${
                 roiPct >= 0
@@ -102,8 +124,15 @@ export function PostMatchReport({
         ) : submission.status === 'submitted' ? (
           <span className="inline-flex items-center gap-2 text-emerald-300 font-semibold">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            Replay validado bit a bit pelo servidor e registrado no ranking{' '}
-            {matchMeta.mode === 'daily' ? 'do Desafio Diário' : 'Global'}!
+            {matchMeta.mode === 'rush_5m' && snapshot.status !== 'won'
+              ? 'Replay validado pelo servidor (somente vitórias ≥ R$ 5M entram no ranking da Corrida 5M).'
+              : `Replay validado bit a bit pelo servidor e registrado no ranking ${
+                  matchMeta.mode === 'daily'
+                    ? 'do Desafio Diário'
+                    : matchMeta.mode === 'rush_5m'
+                      ? 'da Corrida 5M'
+                      : 'Global'
+                }!`}
           </span>
         ) : submission.status === 'error' ? (
           <>

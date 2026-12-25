@@ -1,6 +1,6 @@
 import init, { engine_version, WasmGame } from '../wasm/engine_wasm';
 
-export type GameMode = 'standard' | 'daily';
+export type GameMode = 'standard' | 'daily' | 'rush_5m';
 export type GameStatus = 'active' | 'won' | 'lost' | 'bankrupt';
 export type Season = 'summer' | 'autumn' | 'winter' | 'spring';
 export type CityId = 'universitaria' | 'metropole' | 'suburbio' | 'rural_agro' | 'litoral';
@@ -134,6 +134,7 @@ export interface GameSnapshot {
   mode: GameMode;
   cycle: number;
   total_cycles: number;
+  target_net_worth_cents?: number;
   season: Season;
   status: GameStatus;
   cash_cents: number;

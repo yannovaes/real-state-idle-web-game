@@ -3,7 +3,7 @@ use crate::constants::{
     EXEMPLARY_MIN_CONDITION, EXEMPLARY_TENANT_CHANCE_BPS, FISCAL_FINE_MAX_CONDITION,
     FLASH_FLOOD_CITY_WEIGHTS, FLOOD_CITY_WEIGHTS, FORECAST_SPECS, ForecastKind,
     INITIAL_CASH_CENTS, LAST_FORECAST_CYCLE, MASS_DEFAULT_PROP_CHANCE_BPS,
-    MAX_ACTIONS_PER_MATCH, RUMOR_PRICING_BPS, SURPRISE_SPECS, SurpriseKind,
+    RUMOR_PRICING_BPS, RUSH_MAX_CYCLES, RUSH_TARGET_NET_WORTH_CENTS, SURPRISE_SPECS, SurpriseKind,
     TENANT_LEAVE_CHANCE_BPS, TOTAL_CYCLES, fit_bps, fit_tier, forecast_spec,
     forecast_weight_for_cycle, reoccupy_chance_bps, sale_offer_chance_bps,
     seasonal_rent_delta_bps, surprise_chance_bps,
@@ -483,8 +483,22 @@ impl GameState {
             return;
         }
 
-        // 6. Fechamento do Ciclo 40 (imóveis avaliados a 95% do valor de mercado).
-        if self.cycle == TOTAL_CYCLES {
+        // 6. Condição de vitória / fechamento da partida (no fim do trimestre).
+        if self.mode.is_endless() {
+            if self.net_worth_cents >= RUSH_TARGET_NET_WORTH_CENTS {
+                self.status = GameStatus::Won;
+                self.record_history();
+                self.rng_state = rng.state();
+                return;
+            }
+            if self.cycle >= RUSH_MAX_CYCLES {
+                self.status = GameStatus::Lost;
+                self.record_history();
+                self.rng_state = rng.state();
+                return;
+            }
+        } else if self.cycle == TOTAL_CYCLES {
+            // Fechamento do Ciclo 40 (imóveis avaliados a 95% do valor de mercado).
             self.recompute_net_worth(true);
             self.status = if self.net_worth_cents >= INITIAL_CASH_CENTS {
                 GameStatus::Won
@@ -532,7 +546,7 @@ impl GameState {
         self.cycle += 1;
         self.bought_offer_indices.clear();
 
-        if self.cycle <= LAST_FORECAST_CYCLE {
+        if self.mode.is_endless() || self.cycle <= LAST_FORECAST_CYCLE {
             self.announce_forecast(&mut rng);
         }
 
@@ -550,8 +564,12 @@ impl GameState {
         let target_city = pick_forecast_target(rng, spec.kind);
         let rel_idx = rng.next_u64_below(2) as usize;
         let reliability = spec.reliability_pair[rel_idx];
-        let delay = rng.range_inclusive_u64(1, 3) as u8;
-        let resolve_cycle = self.cycle.saturating_add(delay).min(TOTAL_CYCLES);
+        let delay = rng.range_inclusive_u64(1, 3) as u16;
+        let resolve_cycle = if self.mode.is_endless() {
+            self.cycle.saturating_add(delay)
+        } else {
+            self.cycle.saturating_add(delay).min(TOTAL_CYCLES)
+        };
 
         // Precificação parcial ("buy the rumor": 20% do impacto previsto no preço).
         let priced_price_delta_bps = mul_bps(spec.price_delta_bps, RUMOR_PRICING_BPS);
@@ -879,7 +897,7 @@ fn apply_condition_delta(condition: u8, delta: i16) -> u8 {
 
 /// Re-simula uma partida completa a partir da seed e do log de ações (anti-cheat no backend).
 pub fn replay(seed: u64, mode: GameMode, actions: &[Action]) -> Result<RunSummary, GameError> {
-    if actions.len() > MAX_ACTIONS_PER_MATCH {
+    if actions.len() > mode.max_actions() {
         return Err(GameError::TooManyActions);
     }
 

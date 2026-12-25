@@ -27,6 +27,7 @@ interface DashboardProps {
   onClearError: () => void;
   onRetrySubmit: () => void;
   onOpenLeaderboard: () => void;
+  onOpenTutorial: () => void;
   onLeave: () => void;
 }
 
@@ -41,6 +42,7 @@ export function Dashboard({
   onClearError,
   onRetrySubmit,
   onOpenLeaderboard,
+  onOpenTutorial,
   onLeave,
 }: DashboardProps) {
   const [activeTab, setActiveTab] = useState<'market' | 'portfolio'>('market');
@@ -94,6 +96,7 @@ export function Dashboard({
           onAction={onAction}
           onLeave={onLeave}
           onOpenLeaderboard={onOpenLeaderboard}
+          onOpenTutorial={onOpenTutorial}
         />
 
         {actionError && (

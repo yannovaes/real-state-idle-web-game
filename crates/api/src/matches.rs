@@ -1,5 +1,5 @@
 use axum::{Json, extract::State};
-use engine::{Action, ENGINE_VERSION, GameMode, GameStatus, constants::MAX_ACTIONS_PER_MATCH};
+use engine::{Action, ENGINE_VERSION, GameMode, GameStatus, constants::MAX_ACTIONS_RUSH_MATCH};
 use hmac::{Hmac, KeyInit, Mac};
 use jsonwebtoken::{Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
@@ -56,7 +56,7 @@ pub struct SubmitScoreRes {
     pub status: &'static str,
     pub match_id: String,
     pub final_net_worth_cents: i64,
-    pub final_cycle: u8,
+    pub final_cycle: u16,
     pub outcome: GameStatus,
     pub actions_count: usize,
     pub stats: engine::state::RunStats,
@@ -71,7 +71,7 @@ pub async fn start_match(
     let now = unix_now_secs();
 
     let (seed_u64, challenge_date) = match req.mode {
-        GameMode::Standard => (random_seed_u64(), None),
+        GameMode::Standard | GameMode::Rush5m => (random_seed_u64(), None),
         GameMode::Daily => {
             let today = utc_date_from_unix(now);
             let seed = derive_daily_seed(&state.cfg.daily_secret, &today);
@@ -115,7 +115,7 @@ pub async fn submit_score(
             expected: ENGINE_VERSION,
         });
     }
-    if req.actions.is_empty() || req.actions.len() > MAX_ACTIONS_PER_MATCH {
+    if req.actions.is_empty() || req.actions.len() > MAX_ACTIONS_RUSH_MATCH {
         return Err(ApiError::Unprocessable("invalid_action_count"));
     }
 
@@ -126,6 +126,9 @@ pub async fn submit_score(
     )
     .map_err(|_| ApiError::Unauthorized("invalid_or_expired_match_token"))?
     .claims;
+    if req.actions.len() > claims.mode.max_actions() {
+        return Err(ApiError::Unprocessable("invalid_action_count"));
+    }
 
     if claims.typ != "match" {
         return Err(ApiError::Unauthorized("wrong_token_type"));

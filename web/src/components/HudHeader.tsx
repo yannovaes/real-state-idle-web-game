@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  BookOpen,
+  Flame,
   ChevronDown,
   ChevronUp,
   Coins,
@@ -24,6 +26,7 @@ interface HudHeaderProps {
   onAction: (action: Action) => boolean;
   onLeave: () => void;
   onOpenLeaderboard: () => void;
+  onOpenTutorial: () => void;
 }
 
 const GOAL_CENTS = 50_000_000;
@@ -38,6 +41,7 @@ export function HudHeader({
   onAction,
   onLeave,
   onOpenLeaderboard,
+  onOpenTutorial,
 }: HudHeaderProps) {
   const [amountReais, setAmountReais] = useState('50000');
 
@@ -48,11 +52,15 @@ export function HudHeader({
   }, [bankPrefillReais]);
 
   const isActive = snapshot.status === 'active';
+  const isEndless = snapshot.mode === 'rush_5m' || snapshot.total_cycles === 0;
+  const goalCents = snapshot.target_net_worth_cents ?? (isEndless ? 500_000_000 : GOAL_CENTS);
   const year = Math.floor((snapshot.cycle - 1) / 4) + 1;
   const quarter = ((snapshot.cycle - 1) % 4) + 1;
-  const progressPct = Math.min(100, Math.round((snapshot.cycle / snapshot.total_cycles) * 100));
+  const progressPct = isEndless
+    ? Math.max(0, Math.min(100, Math.round((snapshot.net_worth_cents / goalCents) * 100)))
+    : Math.min(100, Math.round((snapshot.cycle / snapshot.total_cycles) * 100));
 
-  const deltaFromGoal = snapshot.net_worth_cents - GOAL_CENTS;
+  const deltaFromGoal = snapshot.net_worth_cents - goalCents;
   const nearBankruptcy = snapshot.net_worth_cents < BANKRUPTCY_CENTS + 6_000_000;
 
   const estInflation = snapshot.cash_cents > 0 ? Math.floor((snapshot.cash_cents * 100) / 10_000) : 0;
@@ -84,8 +92,11 @@ export function HudHeader({
         <div className="flex flex-wrap items-center gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm sm:text-base font-bold text-white">
-                Trimestre {snapshot.cycle}/{snapshot.total_cycles}
+              <span className="text-sm sm:text-base font-bold text-white inline-flex items-center gap-1.5">
+                {isEndless && <Flame className="h-4 w-4 text-rose-400" />}
+                {isEndless
+                  ? `Trimestre ${snapshot.cycle} • Meta R$ 5M`
+                  : `Trimestre ${snapshot.cycle}/${snapshot.total_cycles}`}
               </span>
               <span className="rounded-md bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-300">
                 Ano {year} • T{quarter}
@@ -95,21 +106,38 @@ export function HudHeader({
               </span>
               <span
                 className={`rounded-md px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
-                  matchMeta.isDemo
-                    ? 'bg-slate-800 text-slate-300'
-                    : matchMeta.mode === 'daily'
-                      ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                      : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                  matchMeta.mode === 'rush_5m'
+                    ? 'bg-rose-500/15 text-rose-300 border border-rose-500/35'
+                    : matchMeta.isDemo
+                      ? 'bg-slate-800 text-slate-300'
+                      : matchMeta.mode === 'daily'
+                        ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                        : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                 }`}
               >
-                {matchMeta.isDemo ? 'Demo' : matchMeta.mode === 'daily' ? 'Diário' : 'Ranqueado'}
+                {matchMeta.mode === 'rush_5m'
+                  ? matchMeta.isDemo
+                    ? 'Demo 5M'
+                    : 'Corrida 5M'
+                  : matchMeta.isDemo
+                    ? 'Demo'
+                    : matchMeta.mode === 'daily'
+                      ? 'Diário'
+                      : 'Ranqueado'}
               </span>
             </div>
-            <div className="mt-1.5 h-1.5 w-48 sm:w-60 rounded-full bg-slate-800 overflow-hidden">
-              <div
-                className="h-full bg-emerald-500 transition-all duration-300"
-                style={{ width: `${progressPct}%` }}
-              />
+            <div className="mt-1.5 flex items-center gap-2">
+              <div className="h-1.5 w-48 sm:w-60 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    isEndless ? 'bg-gradient-to-r from-amber-400 to-rose-500' : 'bg-emerald-500'
+                  }`}
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+              {isEndless && (
+                <span className="text-[10px] font-bold text-rose-300">{progressPct}%</span>
+              )}
             </div>
           </div>
         </div>
@@ -158,6 +186,16 @@ export function HudHeader({
 
           <button
             type="button"
+            onClick={onOpenTutorial}
+            title="Abrir Guia Interativo"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 transition cursor-pointer"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-emerald-400" />
+            <span className="hidden sm:inline">Guia</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onLeave}
             title="Voltar ao Lobby"
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-400 hover:text-white hover:border-slate-700 transition cursor-pointer"
@@ -198,7 +236,11 @@ export function HudHeader({
             )}
             {nearBankruptcy
               ? 'Perto da falência (< R$ 300k)'
-              : `${deltaFromGoal >= 0 ? '+' : ''}${formatBRL(deltaFromGoal)} vs meta`}
+              : isEndless
+                ? deltaFromGoal >= 0
+                  ? 'Meta de R$ 5M atingida!'
+                  : `Faltam ${formatBRL(-deltaFromGoal)} p/ R$ 5M`
+                : `${deltaFromGoal >= 0 ? '+' : ''}${formatBRL(deltaFromGoal)} vs meta`}
           </p>
         </div>
 
@@ -234,6 +276,17 @@ export function HudHeader({
               {snapshot.credit_tight ? '2,8% APERTO' : '1,4%/trim'}
             </strong>
           </p>
+          {isActive && snapshot.debt_cents > 0 && snapshot.cash_cents > 0 && (
+            <button
+              type="button"
+              onClick={() => handleRepay(Math.min(snapshot.debt_cents, snapshot.cash_cents))}
+              className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 px-2 py-0.5 text-[11px] font-bold text-emerald-200 transition cursor-pointer"
+            >
+              {snapshot.cash_cents >= snapshot.debt_cents
+                ? `Quitar tudo (${formatBRL(snapshot.debt_cents)})`
+                : `Amortizar caixa (${formatBRL(snapshot.cash_cents)})`}
+            </button>
+          )}
         </div>
 
         <div className="px-4 py-3">

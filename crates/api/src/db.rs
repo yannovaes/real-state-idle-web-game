@@ -19,11 +19,11 @@ CREATE TABLE IF NOT EXISTS scores (
     id               TEXT PRIMARY KEY,
     match_id         TEXT NOT NULL UNIQUE,
     user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    mode             TEXT NOT NULL CHECK (mode IN ('standard', 'daily')),
+    mode             TEXT NOT NULL CHECK (mode IN ('standard', 'daily', 'rush_5m')),
     challenge_date   TEXT,
     seed_hex         TEXT NOT NULL,
     final_net_worth  INTEGER NOT NULL,
-    final_cycle      INTEGER NOT NULL CHECK (final_cycle BETWEEN 1 AND 40),
+    final_cycle      INTEGER NOT NULL CHECK (final_cycle BETWEEN 1 AND 1000),
     outcome          TEXT NOT NULL CHECK (outcome IN ('won', 'lost', 'bankrupt')),
     actions_count    INTEGER NOT NULL,
     created_at       INTEGER NOT NULL
@@ -114,6 +114,41 @@ impl DbHandle {
             ",
         )?;
         conn.execute_batch(SCHEMA_SQL)?;
+        // Migração automática caso o banco SQLite já exista com o CHECK antigo (standard/daily, 1..40).
+        let existing_sql: Option<String> = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'scores'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(table_sql) = existing_sql {
+            if !table_sql.contains("rush_5m") {
+                conn.execute_batch(
+                    "PRAGMA foreign_keys = OFF;
+                     BEGIN;
+                     ALTER TABLE scores RENAME TO scores_legacy;
+                     CREATE TABLE scores (
+                         id               TEXT PRIMARY KEY,
+                         match_id         TEXT NOT NULL UNIQUE,
+                         user_id          TEXT NOT NULL REFERENCES users(id),
+                         mode             TEXT NOT NULL CHECK (mode IN ('standard', 'daily', 'rush_5m')),
+                         challenge_date   TEXT,
+                         seed_hex         TEXT NOT NULL,
+                         final_net_worth  INTEGER NOT NULL,
+                         final_cycle      INTEGER NOT NULL CHECK (final_cycle BETWEEN 1 AND 1000),
+                         outcome          TEXT NOT NULL CHECK (outcome IN ('won', 'lost', 'bankrupt')),
+                         actions_count    INTEGER NOT NULL,
+                         created_at       INTEGER NOT NULL
+                     ) STRICT;
+                     INSERT INTO scores SELECT * FROM scores_legacy;
+                     DROP TABLE scores_legacy;
+                     COMMIT;
+                     PRAGMA foreign_keys = ON;",
+                )?;
+                conn.execute_batch(SCHEMA_SQL)?;
+            }
+        }
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
         })
@@ -194,6 +229,7 @@ impl DbHandle {
             let mode_str = match score.mode {
                 GameMode::Standard => "standard",
                 GameMode::Daily => "daily",
+                GameMode::Rush5m => "rush_5m",
             };
             guard
                 .execute(
@@ -294,6 +330,50 @@ impl DbHandle {
 
                     let mapped = stmt
                         .query_map(params![date, limit], |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, i64>(2)? != 0,
+                                row.get::<_, i64>(3)?,
+                                row.get::<_, i64>(4)?,
+                                row.get::<_, String>(5)?,
+                                row.get::<_, i64>(6)?,
+                                row.get::<_, i64>(7)?,
+                            ))
+                        })
+                        .map_err(map_sqlite_err)?;
+
+                    for (idx, item) in mapped.enumerate() {
+                        let (id, username, is_guest, nw, cycle, outcome, actions, created_at) =
+                            item.map_err(map_sqlite_err)?;
+                        rows_out.push(LeaderboardEntry {
+                            rank: idx + 1,
+                            score_id: id,
+                            username,
+                            is_guest,
+                            final_net_worth_cents: nw,
+                            final_cycle: cycle,
+                            outcome,
+                            actions_count: actions,
+                            created_at,
+                        });
+                    }
+                }
+                GameMode::Rush5m => {
+                    let mut stmt = guard
+                        .prepare(
+                            "SELECT s.id, u.username, u.is_guest, s.final_net_worth,
+                                    s.final_cycle, s.outcome, s.actions_count, s.created_at
+                             FROM scores s
+                             JOIN users u ON u.id = s.user_id
+                             WHERE s.mode = 'rush_5m' AND s.outcome = 'won'
+                             ORDER BY s.final_cycle ASC, s.final_net_worth DESC, s.created_at ASC
+                             LIMIT ?1",
+                        )
+                        .map_err(map_sqlite_err)?;
+
+                    let mapped = stmt
+                        .query_map(params![limit], |row| {
                             Ok((
                                 row.get::<_, String>(0)?,
                                 row.get::<_, String>(1)?,

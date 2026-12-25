@@ -11,6 +11,7 @@ fn parse_mode(mode: &str) -> Result<GameMode, JsValue> {
     match mode {
         "standard" => Ok(GameMode::Standard),
         "daily" => Ok(GameMode::Daily),
+        "rush_5m" => Ok(GameMode::Rush5m),
         _ => Err(JsValue::from_str("mode inválido (use 'standard' ou 'daily')")),
     }
 }

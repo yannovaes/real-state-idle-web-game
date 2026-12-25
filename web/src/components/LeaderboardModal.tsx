@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Calendar, Medal, RefreshCw, Trophy, X } from 'lucide-react';
+import { Calendar, Flame, Medal, RefreshCw, Trophy, X } from 'lucide-react';
 import { api, ApiError, type LeaderboardEntry } from '../lib/api';
 import type { GameMode, GameStatus } from '../lib/engine';
 import { formatBRL, formatErrorMessage } from '../lib/format';
@@ -134,6 +134,18 @@ export function LeaderboardModal({
               <Calendar className="h-3.5 w-3.5" />
               Desafio Diário
             </button>
+            <button
+              type="button"
+              onClick={() => setMode('rush_5m')}
+              className={`rounded-md px-3 py-1.5 font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                mode === 'rush_5m'
+                  ? 'bg-rose-500 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Flame className="h-3.5 w-3.5" />
+              Corrida 5M
+            </button>
           </div>
 
           <div className="flex items-center gap-2">
@@ -172,7 +184,9 @@ export function LeaderboardModal({
             <div className="py-12 text-center text-xs text-slate-400">
               {mode === 'daily'
                 ? `Nenhuma partida registrada no Desafio Diário de ${resolvedDate ?? date}.`
-                : 'Nenhuma partida registrada ainda. Seja o primeiro a entrar no placar!'}
+                : mode === 'rush_5m'
+                  ? 'Nenhuma vitória na Corrida 5M ainda. Seja o primeiro a atingir R$ 5.000.000!'
+                  : 'Nenhuma partida registrada ainda. Seja o primeiro a entrar no placar!'}
             </div>
           ) : (
             <table className="w-full text-left border-collapse text-xs">
@@ -228,7 +242,11 @@ export function LeaderboardModal({
                       <td className="py-2.5 pr-3 text-right font-bold text-emerald-300">
                         {formatBRL(row.final_net_worth_cents)}
                       </td>
-                      <td className="py-2.5 pr-3 text-center text-slate-400">
+                      <td
+                        className={`py-2.5 pr-3 text-center ${
+                          mode === 'rush_5m' ? 'font-bold text-rose-300' : 'text-slate-400'
+                        }`}
+                      >
                         T{row.final_cycle}
                       </td>
                       <td className="py-2.5 text-right">

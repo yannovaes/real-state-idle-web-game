@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import {
   Building2,
+  BookOpen,
   Calendar,
+  Flame,
   Cpu,
   LogOut,
   Play,
@@ -27,7 +29,9 @@ interface EntryScreenProps {
   onLogout: () => void;
   onStartRanked: (mode: GameMode) => Promise<void>;
   onStartDemo: () => void;
+  onStartDemoRush: () => void;
   onOpenLeaderboard: () => void;
+  onOpenTutorial: () => void;
 }
 
 export function EntryScreen({
@@ -42,7 +46,9 @@ export function EntryScreen({
   onLogout,
   onStartRanked,
   onStartDemo,
+  onStartDemoRush,
   onOpenLeaderboard,
+  onOpenTutorial,
 }: EntryScreenProps) {
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [identifier, setIdentifier] = useState('');
@@ -122,6 +128,14 @@ export function EntryScreen({
               <Trophy className="h-3.5 w-3.5 text-amber-400" />
               Ranking
             </button>
+            <button
+              type="button"
+              onClick={onOpenTutorial}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition cursor-pointer"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-emerald-400" />
+              Tutorial
+            </button>
             <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-400">
               <Cpu className="h-3.5 w-3.5 text-emerald-400" />
               {wasmReady ? `WASM v${engineVersion}` : 'Carregando WASM...'}
@@ -199,6 +213,15 @@ export function EntryScreen({
               <Play className="h-4 w-4 text-emerald-400" />
               Jogar Demo Offline
             </button>
+              <button
+                type="button"
+                disabled={!wasmReady}
+                onClick={onStartDemoRush}
+                className="w-full rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 px-4 py-2.5 text-xs font-semibold text-rose-200 inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <Flame className="h-3.5 w-3.5 text-rose-400" />
+                Testar Corrida 5M (Offline / Demo)
+              </button>
           </div>
         </section>
 
@@ -272,6 +295,24 @@ export function EntryScreen({
                     </div>
                     <p className="mt-1 text-xs text-amber-100/75">
                       Todos os jogadores enfrentam o mesmo mercado e os mesmos eventos hoje.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!wasmReady || startingMatch}
+                    onClick={() => handleStartRanked('rush_5m')}
+                    className="w-full rounded-xl border border-rose-500/45 bg-rose-500/12 hover:bg-rose-500/20 disabled:opacity-50 px-4 py-3.5 text-left text-rose-100 transition cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-sm flex items-center gap-2 text-rose-300">
+                        <Flame className="h-4 w-4" />
+                        Corrida 5M (Endless)
+                      </span>
+                      <span className="text-xs font-semibold text-rose-300/80">10× • Menor Trim.</span>
+                    </div>
+                    <p className="mt-1 text-xs text-rose-100/75">
+                      Sem limite de tempo: atinja R$ 5.000.000 no menor nº de trimestres • Abaixo de R$ 300k quebra na hora.
                     </p>
                   </button>
                 </div>

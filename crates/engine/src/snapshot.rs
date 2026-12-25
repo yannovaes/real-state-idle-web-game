@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use crate::ENGINE_VERSION;
 use crate::constants::{
-    CityId, FitTier, ForecastKind, PropertyType, Reliability, Season, TOTAL_CYCLES, fit_bps,
+    CityId, FitTier, ForecastKind, PropertyType, Reliability, Season, INITIAL_CASH_CENTS, RUSH_TARGET_NET_WORTH_CENTS, TOTAL_CYCLES, fit_bps,
     fit_tier, forecast_spec, sale_offer_chance_bps, season_for_cycle, seasonal_rent_delta_bps,
 };
 use crate::state::{
@@ -42,7 +42,7 @@ pub struct PropertyView {
     pub status: PropertyStatus,
     pub sale_mode: SaleMode,
     pub pending_offer_price_cents: Option<i64>,
-    pub acquired_cycle: u8,
+    pub acquired_cycle: u16,
     pub renovate_to_100_cost_cents: i64,
     pub lawsuit_prob_bps: i64,
     pub lawsuit_penalty_cents: i64,
@@ -61,8 +61,8 @@ pub struct ForecastView {
     pub target_city: Option<CityId>,
     pub reliability: Reliability,
     pub prob_bps: i64,
-    pub announced_cycle: u8,
-    pub resolve_cycle: u8,
+    pub announced_cycle: u16,
+    pub resolve_cycle: u16,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,8 +70,9 @@ pub struct GameSnapshot {
     pub engine_version: u32,
     pub seed_hex: String,
     pub mode: GameMode,
-    pub cycle: u8,
-    pub total_cycles: u8,
+    pub cycle: u16,
+    pub total_cycles: u16,
+    pub target_net_worth_cents: i64,
     pub season: Season,
     pub status: GameStatus,
     pub cash_cents: i64,
@@ -180,7 +181,12 @@ impl GameState {
             seed_hex: format!("{:016x}", self.seed),
             mode: self.mode,
             cycle: self.cycle,
-            total_cycles: TOTAL_CYCLES,
+            total_cycles: if self.mode.is_endless() { 0 } else { TOTAL_CYCLES },
+            target_net_worth_cents: if self.mode.is_endless() {
+                RUSH_TARGET_NET_WORTH_CENTS
+            } else {
+                INITIAL_CASH_CENTS
+            },
             season: season_for_cycle(self.cycle),
             status: self.status,
             cash_cents: self.cash_cents,

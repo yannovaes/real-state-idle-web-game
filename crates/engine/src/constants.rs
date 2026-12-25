@@ -10,10 +10,12 @@ pub const BRL: i64 = 100 * CENT;
 // ---------------------------------------------------------------------------
 // Regras globais da partida
 // ---------------------------------------------------------------------------
-pub const TOTAL_CYCLES: u8 = 40;
-pub const LAST_FORECAST_CYCLE: u8 = 38;
+pub const TOTAL_CYCLES: u16 = 40;
+pub const LAST_FORECAST_CYCLE: u16 = 38;
 pub const INITIAL_CASH_CENTS: i64 = 500_000 * BRL;
 pub const BANKRUPTCY_THRESHOLD_CENTS: i64 = 300_000 * BRL;
+pub const RUSH_TARGET_NET_WORTH_CENTS: i64 = 5_000_000 * BRL;
+pub const RUSH_MAX_CYCLES: u16 = 1_000;
 pub const INFLATION_BPS: i64 = 100; // 1,00%/trimestre sobre caixa positivo parado
 
 // Custos operacionais e crédito
@@ -55,10 +57,11 @@ pub const FISCAL_FINE_BPS: i64 = 800; // 8% do preço base
 pub const MASS_DEFAULT_PROP_CHANCE_BPS: i64 = 2_000; // 20% por imóvel
 pub const SURPRISE_CHANCE_BASE_BPS: i64 = 2_200; // 22%/ciclo
 pub const SURPRISE_CHANCE_LATE_BPS: i64 = 3_000; // 30% nos ciclos 36..=40
-pub const SURPRISE_LATE_START_CYCLE: u8 = 36;
+pub const SURPRISE_LATE_START_CYCLE: u16 = 36;
 
 // Limites anti-DoS no replay
 pub const MAX_ACTIONS_PER_MATCH: usize = 400;
+pub const MAX_ACTIONS_RUSH_MATCH: usize = 4_000;
 
 // ---------------------------------------------------------------------------
 // Cidades e Tipos de Imóveis (ordem fixa [T; 5], sem HashMap)
@@ -268,7 +271,7 @@ pub enum Season {
     Spring,
 }
 
-pub const fn season_for_cycle(cycle: u8) -> Season {
+pub const fn season_for_cycle(cycle: u16) -> Season {
     match cycle {
         1..=10 => Season::Summer,
         11..=20 => Season::Autumn,
@@ -277,7 +280,7 @@ pub const fn season_for_cycle(cycle: u8) -> Season {
     }
 }
 
-pub const fn seasonal_rent_delta_bps(city: CityId, cycle: u8) -> i64 {
+pub const fn seasonal_rent_delta_bps(city: CityId, cycle: u16) -> i64 {
     match (city, cycle) {
         (CityId::Litoral, 1..=10) => 2_500,
         (CityId::Universitaria, 1..=5) => -2_000,
@@ -287,7 +290,7 @@ pub const fn seasonal_rent_delta_bps(city: CityId, cycle: u8) -> i64 {
     }
 }
 
-pub const fn surprise_chance_bps(cycle: u8) -> i64 {
+pub const fn surprise_chance_bps(cycle: u16) -> i64 {
     if cycle >= SURPRISE_LATE_START_CYCLE {
         SURPRISE_CHANCE_LATE_BPS
     } else {
@@ -501,7 +504,7 @@ pub fn forecast_spec(kind: ForecastKind) -> &'static ForecastSpec {
 }
 
 /// Peso ajustado pela estação (Verão dobra Enchente; Inverno dobra Seca).
-pub fn forecast_weight_for_cycle(kind: ForecastKind, cycle: u8) -> u32 {
+pub fn forecast_weight_for_cycle(kind: ForecastKind, cycle: u16) -> u32 {
     let base = forecast_spec(kind).weight;
     match (season_for_cycle(cycle), kind) {
         (Season::Summer, ForecastKind::EnchenteSevera) => base * 2,

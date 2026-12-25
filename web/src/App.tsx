@@ -3,6 +3,7 @@ import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { Dashboard } from './components/Dashboard';
 import { EntryScreen } from './components/EntryScreen';
 import { LeaderboardModal } from './components/LeaderboardModal';
+import { TutorialModal } from './components/TutorialModal';
 import { useGameSession } from './hooks/useGameSession';
 import type { GameMode } from './lib/engine';
 
@@ -10,6 +11,7 @@ export default function App() {
   const game = useGameSession();
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [leaderboardMode, setLeaderboardMode] = useState<GameMode>('standard');
+  const [tutorialOpen, setTutorialOpen] = useState(false);
 
   const openLeaderboard = (mode?: GameMode) => {
     setLeaderboardMode(mode ?? game.matchMeta?.mode ?? 'standard');
@@ -70,7 +72,9 @@ export default function App() {
           onLogout={game.logout}
           onStartRanked={game.startRankedMatch}
           onStartDemo={() => game.startDemoMatch('standard')}
+          onStartDemoRush={() => game.startDemoMatch('rush_5m')}
           onOpenLeaderboard={() => openLeaderboard('standard')}
+          onOpenTutorial={() => setTutorialOpen(true)}
         />
       ) : (
         <Dashboard
@@ -84,6 +88,7 @@ export default function App() {
           onClearError={game.clearActionError}
           onRetrySubmit={game.retrySubmitScore}
           onOpenLeaderboard={() => openLeaderboard(game.matchMeta?.mode ?? 'standard')}
+          onOpenTutorial={() => setTutorialOpen(true)}
           onLeave={game.leaveMatch}
         />
       )}
@@ -94,6 +99,8 @@ export default function App() {
         currentUsername={game.user?.username ?? null}
         onClose={() => setLeaderboardOpen(false)}
       />
+
+      <TutorialModal isOpen={tutorialOpen} onClose={() => setTutorialOpen(false)} />
     </>
   );
 }

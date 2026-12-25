@@ -1,9 +1,17 @@
+import { useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
   Check,
+  CheckSquare,
   Hammer,
+  LayoutGrid,
+  List,
+  Minus,
+  Plus,
   ShieldAlert,
+  SlidersHorizontal,
+  Square,
   X,
 } from 'lucide-react';
 import type { Action, CityView, FitTier, PropertyStatus, PropertyView, SaleMode } from '../lib/engine';
@@ -43,6 +51,20 @@ function conditionBarColor(cond: number): string {
   return 'bg-rose-500';
 }
 
+function conditionTextColor(cond: number): string {
+  if (cond >= 85) return 'text-emerald-300';
+  if (cond > 60) return 'text-sky-300';
+  if (cond > 40) return 'text-amber-300';
+  return 'text-rose-400';
+}
+
+function conditionZoneLabel(cond: number): string {
+  if (cond >= 85) return 'Exemplar';
+  if (cond <= 40) return 'Risco judicial';
+  if (cond <= 60) return 'Risco de multa';
+  return 'Regular';
+}
+
 function calcRenovationCost(basePriceCents: number, current: number, target: number): number {
   if (target <= current) return 0;
   return Math.floor((basePriceCents * (target - current) * 35) / 10_000);
@@ -56,6 +78,14 @@ export function PortfolioPanel({
   highlightedPropId,
   onAction,
 }: PortfolioPanelProps) {
+  const [compactMode, setCompactMode] = useState<boolean>(false);
+  const [openRenoPropId, setOpenRenoPropId] = useState<number | null>(null);
+  const [customTarget, setCustomTarget] = useState<number>(100);
+
+  // Estado da Reforma em Lote
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [batchTarget, setBatchTarget] = useState<number>(85);
+
   if (properties.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/50 p-8 text-center text-xs text-slate-400">
@@ -65,54 +95,355 @@ export function PortfolioPanel({
     );
   }
 
+  const cityById = new Map(cities.map((c) => [c.id, c]));
+  const renovatableProps = properties.filter((p) => p.condition < 100);
+  const renovatableIdSet = new Set(renovatableProps.map((p) => p.id));
+
+  const activeSelectedIds = selectedIds.filter((id) => renovatableIdSet.has(id));
+  const activeSelectedSet = new Set(activeSelectedIds);
+
+  const selectedProps = renovatableProps.filter((p) => activeSelectedSet.has(p.id));
+  const minBatchSlider =
+    selectedProps.length > 0
+      ? Math.min(100, Math.min(...selectedProps.map((p) => p.condition)) + 1)
+      : renovatableProps.length > 0
+        ? Math.min(100, Math.min(...renovatableProps.map((p) => p.condition)) + 1)
+        : 100;
+  const effectiveBatchTarget = Math.min(100, Math.max(minBatchSlider, batchTarget));
+
+  const batchItems = selectedProps
+    .filter((p) => p.condition < effectiveBatchTarget)
+    .map((p) => {
+      const city = cityById.get(p.city);
+      const cost = city ? calcRenovationCost(city.base_price_cents, p.condition, effectiveBatchTarget) : 0;
+      return { prop: p, cost };
+    });
+
+  const batchTotalCost = batchItems.reduce((sum, item) => sum + item.cost, 0);
+  const canExecuteBatch = isActive && batchItems.length > 0 && cashCents >= batchTotalCost;
+
+  const below85Count = renovatableProps.filter((p) => p.condition < 85).length;
+  const riskCount = renovatableProps.filter((p) => p.condition <= 60).length;
+
+  const toggleSelectProp = (propId: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(propId) ? prev.filter((id) => id !== propId) : [...prev, propId],
+    );
+  };
+
+  const selectAllRenovatable = () => {
+    if (activeSelectedIds.length === renovatableProps.length) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(renovatableProps.map((p) => p.id));
+    }
+  };
+
+  const selectBelowThreshold = (maxExclusive: number, suggestedTarget: number) => {
+    const ids = renovatableProps.filter((p) => p.condition < maxExclusive).map((p) => p.id);
+    setSelectedIds(ids);
+    if (ids.length > 0) {
+      setBatchTarget(suggestedTarget);
+    }
+  };
+
+  const executeBatchRenovation = () => {
+    if (!canExecuteBatch) return;
+    for (const item of batchItems) {
+      const ok = onAction({
+        type: 'renovate',
+        prop_id: item.prop.id,
+        target_condition: effectiveBatchTarget,
+      });
+      if (!ok) break;
+    }
+    setSelectedIds([]);
+  };
+
+  const toggleCustomReno = (prop: PropertyView) => {
+    if (openRenoPropId === prop.id) {
+      setOpenRenoPropId(null);
+      return;
+    }
+    const suggested = prop.condition < 61 ? 61 : Math.min(100, prop.condition + 10);
+    setCustomTarget(Math.max(prop.condition + 1, suggested));
+    setOpenRenoPropId(prop.id);
+  };
+
   return (
     <div className="space-y-3">
-      {properties.map((prop) => {
-        const city = cities.find((c) => c.id === prop.city);
-        const statusInfo = STATUS_LABEL[prop.status];
-        const marketGainCents = prop.market_value_cents - prop.purchase_price_cents;
-        const marketGainBps =
-          prop.purchase_price_cents > 0
-            ? Math.round((marketGainCents * 10_000) / prop.purchase_price_cents)
-            : 0;
+      {/* Barra superior: Reforma em Lote + Alternador Compacto/Detalhado */}
+      <section
+        aria-label="Controles da carteira"
+        className="rounded-xl border border-slate-800 bg-slate-950/90 p-3 space-y-2.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {renovatableProps.length > 0 ? (
+              <>
+                <Hammer className="h-4 w-4 text-emerald-400 shrink-0" />
+                <span className="text-xs font-bold text-white mr-1">
+                  Lote ({activeSelectedIds.length}/{renovatableProps.length})
+                </span>
+                <button
+                  type="button"
+                  disabled={!isActive}
+                  onClick={selectAllRenovatable}
+                  className={`rounded-md border px-2 py-1 text-[11px] font-semibold transition cursor-pointer disabled:opacity-40 ${
+                    activeSelectedIds.length === renovatableProps.length && renovatableProps.length > 0
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                      : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {activeSelectedIds.length === renovatableProps.length ? 'Desmarcar' : 'Todos'}
+                </button>
 
-        const canReno100 = prop.condition < 100 && cashCents >= prop.renovate_to_100_cost_cents;
-        const quickTarget = 65;
-        const showQuickReno = prop.condition < quickTarget && city !== undefined;
-        const quickRenoCost = showQuickReno
-          ? calcRenovationCost(city.base_price_cents, prop.condition, quickTarget)
-          : 0;
-        const canQuickReno = showQuickReno && cashCents >= quickRenoCost;
+                {below85Count > 0 && (
+                  <button
+                    type="button"
+                    disabled={!isActive}
+                    onClick={() => selectBelowThreshold(85, 85)}
+                    className="rounded-md border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-40 px-2 py-1 text-[11px] font-semibold text-emerald-200 transition cursor-pointer"
+                  >
+                    &lt; 85% ({below85Count})
+                  </button>
+                )}
 
-        const pendingGross = prop.pending_offer_price_cents;
-        const pendingNet =
-          pendingGross !== null
-            ? pendingGross - Math.floor((pendingGross * 500) / 10_000)
-            : null;
-        const pendingProfit =
-          pendingNet !== null ? pendingNet - prop.purchase_price_cents : null;
+                {riskCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={!isActive}
+                    onClick={() => selectBelowThreshold(61, 65)}
+                    className="rounded-md border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-40 px-2 py-1 text-[11px] font-semibold text-amber-200 transition cursor-pointer"
+                  >
+                    ≤ 60% ({riskCount})
+                  </button>
+                )}
 
-        const isHighlighted = highlightedPropId === prop.id;
+                {activeSelectedIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    className="rounded-md border border-slate-800 bg-slate-900 hover:bg-slate-800 px-2 py-1 text-[11px] text-slate-400 hover:text-white transition cursor-pointer"
+                  >
+                    Limpar
+                  </button>
+                )}
+              </>
+            ) : (
+              <span className="text-xs text-emerald-300 font-medium">
+                Todos os imóveis estão em 100%
+              </span>
+            )}
+          </div>
 
-        const setSaleMode = (mode: SaleMode) => {
-          onAction({ type: 'set_sale_mode', prop_id: prop.id, mode });
-        };
-
-        return (
-          <article
-            id={`prop-${prop.id}`}
-            key={prop.id}
-            className={`rounded-xl border p-3.5 space-y-2.5 transition-all duration-300 ${
-              isHighlighted
-                ? 'ring-2 ring-amber-400 border-amber-400 bg-amber-500/10'
-                : pendingGross !== null
-                  ? 'border-sky-500/60 bg-sky-950/20'
-                  : prop.lawsuit_prob_bps > 0
-                    ? 'border-rose-500/45 bg-rose-950/15'
-                    : 'border-slate-800 bg-slate-950/75'
-            }`}
+          <div
+            role="group"
+            aria-label="Visualização da carteira"
+            className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-[11px]"
           >
-            {pendingGross !== null && pendingNet !== null && pendingProfit !== null && (
+            <button
+              type="button"
+              onClick={() => setCompactMode(false)}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
+                !compactMode ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <LayoutGrid className="h-3 w-3" />
+              Detalhado
+            </button>
+            <button
+              type="button"
+              onClick={() => setCompactMode(true)}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
+                compactMode ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <List className="h-3 w-3" />
+              Compacto
+            </button>
+          </div>
+        </div>
+
+        {activeSelectedIds.length > 0 && (
+          <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-300">
+                Alvo do lote: <strong className="text-white">{effectiveBatchTarget}%</strong>{' '}
+                <span className="text-slate-400">({conditionZoneLabel(effectiveBatchTarget)})</span>
+              </span>
+
+              <div className="flex items-center gap-1.5">
+                {[65, 85, 100].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setBatchTarget(preset)}
+                    className={`rounded border px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                      effectiveBatchTarget === preset
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                        : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {preset}%
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setBatchTarget(Math.max(minBatchSlider, effectiveBatchTarget - 5))}
+                disabled={effectiveBatchTarget <= minBatchSlider}
+                className="rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 px-2 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
+              >
+                -5%
+              </button>
+              <button
+                type="button"
+                aria-label="Diminuir 1% no lote"
+                onClick={() => setBatchTarget(Math.max(minBatchSlider, effectiveBatchTarget - 1))}
+                disabled={effectiveBatchTarget <= minBatchSlider}
+                className="rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 p-1 text-slate-200 cursor-pointer"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+
+              <input
+                type="range"
+                aria-label="Condição alvo da reforma em lote"
+                min={minBatchSlider}
+                max={100}
+                value={effectiveBatchTarget}
+                onChange={(e) => setBatchTarget(Number(e.target.value))}
+                className="flex-1 accent-emerald-400 cursor-pointer"
+              />
+
+              <button
+                type="button"
+                aria-label="Aumentar 1% no lote"
+                onClick={() => setBatchTarget(Math.min(100, effectiveBatchTarget + 1))}
+                disabled={effectiveBatchTarget >= 100}
+                className="rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 p-1 text-slate-200 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setBatchTarget(Math.min(100, effectiveBatchTarget + 5))}
+                disabled={effectiveBatchTarget >= 100}
+                className="rounded-md border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 px-2 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
+              >
+                +5%
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-slate-400">
+                {batchItems.length === 0
+                  ? 'Todos os imóveis selecionados já estão nesse nível ou acima.'
+                  : `${batchItems.length} ${batchItems.length === 1 ? 'imóvel será reformado' : 'imóveis serão reformados'}.`}
+              </span>
+
+              <button
+                type="button"
+                disabled={!canExecuteBatch}
+                onClick={executeBatchRenovation}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Hammer className="h-3.5 w-3.5" />
+                {batchItems.length === 0
+                  ? 'Nada para reformar'
+                  : cashCents >= batchTotalCost
+                    ? `Reformar ${batchItems.length} p/ ${effectiveBatchTarget}% (${formatBRL(batchTotalCost)})`
+                    : `Faltam ${formatBRL(batchTotalCost - cashCents)}`}
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Lista de imóveis */}
+      <div className={compactMode ? 'space-y-1.5' : 'space-y-3'}>
+        {properties.map((prop) => {
+          const city = cityById.get(prop.city);
+          const statusInfo = STATUS_LABEL[prop.status];
+          const marketGainCents = prop.market_value_cents - prop.purchase_price_cents;
+          const marketGainBps =
+            prop.purchase_price_cents > 0
+              ? Math.round((marketGainCents * 10_000) / prop.purchase_price_cents)
+              : 0;
+
+          const netTrimCents =
+            prop.status === 'rented'
+              ? prop.estimated_rent_cents - prop.estimated_iptu_cents
+              : -prop.estimated_iptu_cents;
+          const potentialNetTrimCents = prop.estimated_rent_cents - prop.estimated_iptu_cents;
+          const netYieldBps =
+            prop.purchase_price_cents > 0
+              ? Math.round((potentialNetTrimCents * 10_000) / prop.purchase_price_cents)
+              : 0;
+
+          const isSelected = activeSelectedSet.has(prop.id);
+          const canSelect = prop.condition < 100;
+
+          const canReno100 = prop.condition < 100 && cashCents >= prop.renovate_to_100_cost_cents;
+          const quickTarget = 65;
+          const showQuickReno = prop.condition < quickTarget && city !== undefined;
+          const quickRenoCost = showQuickReno
+            ? calcRenovationCost(city.base_price_cents, prop.condition, quickTarget)
+            : 0;
+          const canQuickReno = showQuickReno && cashCents >= quickRenoCost;
+
+          const isCustomOpen =
+            openRenoPropId === prop.id && prop.condition < 100 && city !== undefined;
+          const minTarget = Math.min(100, prop.condition + 1);
+          const clampedTarget = Math.min(100, Math.max(minTarget, customTarget));
+          const customCost =
+            isCustomOpen && city
+              ? calcRenovationCost(city.base_price_cents, prop.condition, clampedTarget)
+              : 0;
+          const canCustomReno =
+            isCustomOpen && clampedTarget > prop.condition && cashCents >= customCost;
+
+          const pendingGross = prop.pending_offer_price_cents;
+          const pendingNet =
+            pendingGross !== null
+              ? pendingGross - Math.floor((pendingGross * 500) / 10_000)
+              : null;
+          const pendingProfit =
+            pendingNet !== null ? pendingNet - prop.purchase_price_cents : null;
+
+          const isHighlighted = highlightedPropId === prop.id;
+
+          const setSaleMode = (mode: SaleMode) => {
+            onAction({ type: 'set_sale_mode', prop_id: prop.id, mode });
+          };
+
+          const applyRenovation = (target: number) => {
+            const ok = onAction({
+              type: 'renovate',
+              prop_id: prop.id,
+              target_condition: target,
+            });
+            if (ok) {
+              setOpenRenoPropId(null);
+            }
+          };
+
+          const cardTone = isHighlighted
+            ? 'ring-2 ring-amber-400 border-amber-400 bg-amber-500/10'
+            : isSelected
+              ? 'border-emerald-400/70 bg-emerald-950/20'
+              : pendingGross !== null
+                ? 'border-sky-500/60 bg-sky-950/20'
+                : prop.lawsuit_prob_bps > 0
+                  ? 'border-rose-500/45 bg-rose-950/15'
+                  : 'border-slate-800 bg-slate-950/75';
+
+          const offerBanner =
+            pendingGross !== null && pendingNet !== null && pendingProfit !== null ? (
               <div className="rounded-xl border border-sky-500/40 bg-sky-500/10 p-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5">
                   <p className="text-xs font-bold text-sky-200">
@@ -153,101 +484,365 @@ export function PortfolioPanel({
                   </button>
                 </div>
               </div>
-            )}
+            ) : null;
 
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-mono font-bold text-slate-300">
-                    #{prop.id}
-                  </span>
-                  <h3 className="text-sm font-bold text-white">
-                    {PROPERTY_TYPE_LABELS[prop.prop_type]}
-                  </h3>
-                  <span className="text-xs text-slate-400">• {CITY_LABELS[prop.city]}</span>
-                </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  T{prop.acquired_cycle} por {formatBRL(prop.purchase_price_cents)}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${FIT_BADGE[prop.fit_tier]}`}
-                >
-                  {FIT_TIER_LABELS[prop.fit_tier]}
+          const customDrawer = isCustomOpen ? (
+            <div className="rounded-xl border border-sky-500/35 bg-slate-900/95 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-slate-300">
+                  Reforma sob medida:{' '}
+                  <strong className="text-white">
+                    {prop.condition}% → {clampedTarget}%
+                  </strong>{' '}
+                  <span className="text-sky-300">(+{clampedTarget - prop.condition} pts)</span>
                 </span>
-                <span
-                  className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusInfo.cls}`}
-                >
-                  {prop.sale_mode === 'fire_sale' ? 'Liquidação' : statusInfo.text}
+                <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+                  Alvo: {conditionZoneLabel(clampedTarget)}
                 </span>
               </div>
-            </div>
 
-            <div className="grid grid-cols-3 gap-2 rounded-lg bg-slate-900/80 border border-slate-800/80 p-2 text-xs">
-              <div>
-                <p className="text-[10px] text-slate-500">Valor Atual</p>
-                <p className="font-bold text-white">{formatBRL(prop.market_value_cents)}</p>
-                <p
-                  className={`text-[10px] inline-flex items-center gap-0.5 ${
-                    marketGainCents >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                  }`}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCustomTarget(Math.max(minTarget, clampedTarget - 5))}
+                  disabled={clampedTarget <= minTarget}
+                  className="rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 disabled:opacity-40 px-2 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
                 >
-                  {marketGainCents >= 0 ? (
-                    <ArrowUpRight className="h-3 w-3" />
-                  ) : (
-                    <ArrowDownRight className="h-3 w-3" />
-                  )}
-                  {formatPercentBps(marketGainBps, true)}
-                </p>
-              </div>
-
-              <div>
-                <p className="text-[10px] text-slate-500">Aluguel / Trim</p>
-                <p
-                  className={`font-bold ${
-                    prop.status === 'rented' ? 'text-emerald-300' : 'text-slate-500'
-                  }`}
+                  -5%
+                </button>
+                <button
+                  type="button"
+                  aria-label="Diminuir 1 ponto"
+                  onClick={() => setCustomTarget(Math.max(minTarget, clampedTarget - 1))}
+                  disabled={clampedTarget <= minTarget}
+                  className="rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 disabled:opacity-40 p-1 text-slate-200 cursor-pointer"
                 >
-                  {prop.status === 'rented' ? formatBRL(prop.estimated_rent_cents) : 'R$ 0'}
-                </p>
-                {prop.status !== 'rented' && (
-                  <p className="text-[10px] text-slate-500">
-                    Pot. {formatBRL(prop.estimated_rent_cents)}
-                  </p>
-                )}
-              </div>
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
 
-              <div>
-                <p className="text-[10px] text-slate-500">IPTU / Desgaste</p>
-                <p className="font-bold text-rose-300">-{formatBRL(prop.estimated_iptu_cents)}</p>
-                {city && (
-                  <p className="text-[10px] text-slate-500">-{city.wear_per_cycle} pts/trim</p>
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">
-                  Condição: <strong className="text-white">{prop.condition}%</strong>
-                </span>
-                <span className="text-[11px] text-slate-400">
-                  {prop.condition >= 85
-                    ? 'Exemplar'
-                    : prop.condition <= 40
-                      ? 'Risco judicial'
-                      : prop.condition <= 60
-                        ? 'Risco de multa (8%)'
-                        : 'Regular'}
-                </span>
-              </div>
-              <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-200 ${conditionBarColor(prop.condition)}`}
-                  style={{ width: `${prop.condition}%` }}
+                <input
+                  type="range"
+                  aria-label="Condição alvo da reforma"
+                  min={minTarget}
+                  max={100}
+                  value={clampedTarget}
+                  onChange={(e) => setCustomTarget(Number(e.target.value))}
+                  className="flex-1 accent-sky-400 cursor-pointer"
                 />
+
+                <button
+                  type="button"
+                  aria-label="Aumentar 1 ponto"
+                  onClick={() => setCustomTarget(Math.min(100, clampedTarget + 1))}
+                  disabled={clampedTarget >= 100}
+                  className="rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 disabled:opacity-40 p-1 text-slate-200 cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCustomTarget(Math.min(100, clampedTarget + 5))}
+                  disabled={clampedTarget >= 100}
+                  className="rounded-md border border-slate-700 bg-slate-950 hover:bg-slate-800 disabled:opacity-40 px-2 py-1 text-[11px] font-bold text-slate-200 cursor-pointer"
+                >
+                  +5%
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {[41, 61, 85].map((mark) =>
+                    mark > prop.condition ? (
+                      <button
+                        key={mark}
+                        type="button"
+                        onClick={() => setCustomTarget(mark)}
+                        className={`rounded border px-2 py-0.5 font-medium transition cursor-pointer ${
+                          clampedTarget === mark
+                            ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                            : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {mark === 41
+                          ? '41% (sem processo)'
+                          : mark === 61
+                            ? '61% (sem multa)'
+                            : '85% (exemplar)'}
+                      </button>
+                    ) : null,
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!isActive || !canCustomReno}
+                    onClick={() => applyRenovation(clampedTarget)}
+                    className="rounded-lg bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 px-3 py-1.5 text-xs font-bold text-slate-950 transition cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {canCustomReno
+                      ? `Reformar p/ ${clampedTarget}% (${formatBRL(customCost)})`
+                      : `Faltam ${formatBRL(customCost - cashCents)}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpenRenoPropId(null)}
+                    aria-label="Fechar reforma sob medida"
+                    className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null;
+
+          /* ==================== MODO COMPACTO ==================== */
+          if (compactMode) {
+            return (
+              <article
+                id={`prop-${prop.id}`}
+                key={prop.id}
+                className={`rounded-xl border px-3 py-2 space-y-2 transition-all duration-200 ${cardTone}`}
+              >
+                {offerBanner}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    {canSelect ? (
+                      <button
+                        type="button"
+                        disabled={!isActive}
+                        onClick={() => toggleSelectProp(prop.id)}
+                        aria-label={`Selecionar imóvel #${prop.id}`}
+                        className={`transition cursor-pointer disabled:opacity-40 ${
+                          isSelected ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'
+                        }`}
+                      >
+                        {isSelected ? (
+                          <CheckSquare className="h-4 w-4" />
+                        ) : (
+                          <Square className="h-4 w-4" />
+                        )}
+                      </button>
+                    ) : (
+                      <span className="w-4" />
+                    )}
+
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono font-bold text-slate-300">
+                      #{prop.id}
+                    </span>
+                    <span className="font-bold text-white truncate">
+                      {PROPERTY_TYPE_LABELS[prop.prop_type]}
+                    </span>
+                    <span className="text-slate-400">• {CITY_LABELS[prop.city]}</span>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${FIT_BADGE[prop.fit_tier]}`}
+                    >
+                      {FIT_TIER_LABELS[prop.fit_tier]}
+                    </span>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${statusInfo.cls}`}
+                    >
+                      {prop.sale_mode === 'fire_sale' ? 'Liq.' : statusInfo.text}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span
+                      title="Retorno líquido (Aluguel - IPTU)"
+                      className={`font-bold ${
+                        netTrimCents >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                      }`}
+                    >
+                      {netTrimCents >= 0 ? '+' : ''}
+                      {formatBRL(netTrimCents)}/t
+                    </span>
+
+                    <span
+                      title={`Valor de mercado: ${formatBRL(prop.market_value_cents)}`}
+                      className={`text-[11px] font-semibold ${
+                        marketGainCents >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {formatPercentBps(marketGainBps, true)}
+                    </span>
+
+                    <span
+                      className={`inline-flex items-center gap-1 font-bold ${conditionTextColor(prop.condition)}`}
+                    >
+                      {prop.lawsuit_prob_bps > 0 && (
+                        <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
+                      )}
+                      {prop.condition}%
+                    </span>
+
+                    <div className="flex items-center gap-1">
+                      {prop.condition < 100 && (
+                        <button
+                          type="button"
+                          disabled={!isActive || !canReno100}
+                          onClick={() => applyRenovation(100)}
+                          title={`Reformar p/ 100% (${formatBRL(prop.renovate_to_100_cost_cents)})`}
+                          className="rounded-md border border-emerald-500/35 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 px-2 py-1 text-[11px] font-semibold text-emerald-200 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          100%
+                        </button>
+                      )}
+                      {prop.condition < 100 && city && (
+                        <button
+                          type="button"
+                          disabled={!isActive}
+                          onClick={() => toggleCustomReno(prop)}
+                          title="Reforma sob medida"
+                          className={`rounded-md border px-1.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                            isCustomOpen
+                              ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                              : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          ±%
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={!isActive}
+                        onClick={() => setSaleMode(prop.sale_mode === 'none' ? 'normal' : 'none')}
+                        className={`rounded-md border px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                          prop.sale_mode !== 'none'
+                            ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                            : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {prop.sale_mode === 'none' ? 'Vender' : 'Alugar'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                {customDrawer}
+              </article>
+            );
+          }
+
+          /* ==================== MODO DETALHADO (ENXUTO) ==================== */
+          return (
+            <article
+              id={`prop-${prop.id}`}
+              key={prop.id}
+              className={`rounded-xl border p-3.5 space-y-2.5 transition-all duration-300 ${cardTone}`}
+            >
+              {offerBanner}
+
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  {canSelect && (
+                    <button
+                      type="button"
+                      disabled={!isActive}
+                      onClick={() => toggleSelectProp(prop.id)}
+                      aria-label={
+                        isSelected
+                          ? `Remover imóvel #${prop.id} da reforma em lote`
+                          : `Selecionar imóvel #${prop.id} para reforma em lote`
+                      }
+                      className={`mt-0.5 transition cursor-pointer disabled:opacity-40 ${
+                        isSelected ? 'text-emerald-400' : 'text-slate-500 hover:text-slate-300'
+                      }`}
+                    >
+                      {isSelected ? (
+                        <CheckSquare className="h-4 w-4" />
+                      ) : (
+                        <Square className="h-4 w-4" />
+                      )}
+                    </button>
+                  )}
+
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-mono font-bold text-slate-300">
+                        #{prop.id}
+                      </span>
+                      <h3 className="text-sm font-bold text-white">
+                        {PROPERTY_TYPE_LABELS[prop.prop_type]}
+                      </h3>
+                      <span className="text-xs text-slate-400">• {CITY_LABELS[prop.city]}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Pago {formatBRL(prop.purchase_price_cents)} no T{prop.acquired_cycle}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${FIT_BADGE[prop.fit_tier]}`}
+                  >
+                    {FIT_TIER_LABELS[prop.fit_tier]}
+                  </span>
+                  <span
+                    className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${statusInfo.cls}`}
+                  >
+                    {prop.sale_mode === 'fire_sale' ? 'Liquidação' : statusInfo.text}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 rounded-lg bg-slate-900/80 border border-slate-800/80 p-2.5 text-xs">
+                <div>
+                  <p className="text-[10px] text-slate-500">Retorno Líq. / Trim</p>
+                  <p
+                    className={`font-bold ${
+                      netTrimCents >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                    }`}
+                  >
+                    {netTrimCents >= 0 ? '+' : ''}
+                    {formatBRL(netTrimCents)}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {prop.status === 'rented'
+                      ? `${formatPercentBps(netYieldBps)}/trim já s/ IPTU`
+                      : `Pot. +${formatBRL(potentialNetTrimCents)}`}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[10px] text-slate-500">Valor de Mercado</p>
+                  <p className="font-bold text-white">{formatBRL(prop.market_value_cents)}</p>
+                  <p
+                    className={`text-[10px] inline-flex items-center gap-0.5 ${
+                      marketGainCents >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {marketGainCents >= 0 ? (
+                      <ArrowUpRight className="h-3 w-3" />
+                    ) : (
+                      <ArrowDownRight className="h-3 w-3" />
+                    )}
+                    {formatPercentBps(marketGainBps, true)}
+                  </p>
+                </div>
+
+                <div className="col-span-2 sm:col-span-1">
+                  <div className="flex items-center justify-between text-[10px] text-slate-500">
+                    <span>Condição</span>
+                    <span className={conditionTextColor(prop.condition)}>
+                      {conditionZoneLabel(prop.condition)}
+                    </span>
+                  </div>
+                  <p className="font-bold text-white">
+                    {prop.condition}%{' '}
+                    {city && (
+                      <span className="text-[10px] font-normal text-slate-500">
+                        (-{city.wear_per_cycle}/t)
+                      </span>
+                    )}
+                  </p>
+                  <div className="mt-1 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-200 ${conditionBarColor(prop.condition)}`}
+                      style={{ width: `${prop.condition}%` }}
+                    />
+                  </div>
+                </div>
               </div>
 
               {prop.lawsuit_prob_bps > 0 && (
@@ -259,91 +854,97 @@ export function PortfolioPanel({
                   </span>
                 </div>
               )}
-            </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {prop.condition < 100 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {prop.condition < 100 && (
+                    <button
+                      type="button"
+                      disabled={!isActive || !canReno100}
+                      onClick={() => applyRenovation(100)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Hammer className="h-3.5 w-3.5" />
+                      100% ({formatBRL(prop.renovate_to_100_cost_cents)})
+                    </button>
+                  )}
+                  {showQuickReno && (
+                    <button
+                      type="button"
+                      disabled={!isActive || !canQuickReno}
+                      onClick={() => applyRenovation(quickTarget)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      {quickTarget}% ({formatBRL(quickRenoCost)})
+                    </button>
+                  )}
+                  {prop.condition < 100 && city && (
+                    <button
+                      type="button"
+                      disabled={!isActive}
+                      onClick={() => toggleCustomReno(prop)}
+                      title="Escolher condição alvo exata"
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-40 ${
+                        isCustomOpen
+                          ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                          : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      ±%
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Modo de venda"
+                  className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-[11px]"
+                >
                   <button
                     type="button"
-                    disabled={!isActive || !canReno100}
-                    onClick={() =>
-                      onAction({
-                        type: 'renovate',
-                        prop_id: prop.id,
-                        target_condition: 100,
-                      })
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition cursor-pointer disabled:cursor-not-allowed"
+                    disabled={!isActive}
+                    onClick={() => setSaleMode('none')}
+                    className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
+                      prop.sale_mode === 'none'
+                        ? 'bg-slate-700 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
                   >
-                    <Hammer className="h-3.5 w-3.5" />
-                    100% ({formatBRL(prop.renovate_to_100_cost_cents)})
+                    Alugar
                   </button>
-                )}
-                {showQuickReno && (
                   <button
                     type="button"
-                    disabled={!isActive || !canQuickReno}
-                    onClick={() =>
-                      onAction({
-                        type: 'renovate',
-                        prop_id: prop.id,
-                        target_condition: quickTarget,
-                      })
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition cursor-pointer disabled:cursor-not-allowed"
+                    disabled={!isActive}
+                    onClick={() => setSaleMode('normal')}
+                    className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
+                      prop.sale_mode === 'normal'
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
                   >
-                    {quickTarget}% ({formatBRL(quickRenoCost)})
+                    Vender ({formatPercentBps(prop.sale_offer_chance_normal_bps)})
                   </button>
-                )}
+                  <button
+                    type="button"
+                    disabled={!isActive}
+                    onClick={() => setSaleMode('fire_sale')}
+                    className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
+                      prop.sale_mode === 'fire_sale'
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Liquidar ({formatPercentBps(prop.sale_offer_chance_fire_bps)})
+                  </button>
+                </div>
               </div>
 
-              <div
-                role="group"
-                aria-label="Modo de venda"
-                className="inline-flex rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-[11px]"
-              >
-                <button
-                  type="button"
-                  disabled={!isActive}
-                  onClick={() => setSaleMode('none')}
-                  className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
-                    prop.sale_mode === 'none'
-                      ? 'bg-slate-700 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Alugar
-                </button>
-                <button
-                  type="button"
-                  disabled={!isActive}
-                  onClick={() => setSaleMode('normal')}
-                  className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
-                    prop.sale_mode === 'normal'
-                      ? 'bg-sky-500 text-slate-950'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Vender ({formatPercentBps(prop.sale_offer_chance_normal_bps)})
-                </button>
-                <button
-                  type="button"
-                  disabled={!isActive}
-                  onClick={() => setSaleMode('fire_sale')}
-                  className={`rounded-md px-2 py-1 font-semibold transition cursor-pointer ${
-                    prop.sale_mode === 'fire_sale'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Liquidar ({formatPercentBps(prop.sale_offer_chance_fire_bps)})
-                </button>
-              </div>
-            </div>
-          </article>
-        );
-      })}
+              {customDrawer}
+            </article>
+          );
+        })}
+      </div>
     </div>
   );
 }

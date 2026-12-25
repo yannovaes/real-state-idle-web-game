@@ -35,7 +35,7 @@ pub async fn get_leaderboard(
     let limit = q.limit.unwrap_or(50).clamp(1, 100);
 
     let challenge_date = match mode {
-        GameMode::Standard => None,
+        GameMode::Standard | GameMode::Rush5m => None,
         GameMode::Daily => {
             let date = q
                 .date

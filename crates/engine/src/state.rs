@@ -9,6 +9,21 @@ use crate::constants::{
 pub enum GameMode {
     Standard,
     Daily,
+    #[serde(rename = "rush_5m")]
+    Rush5m,
+}
+
+impl GameMode {
+    pub const fn is_endless(self) -> bool {
+        matches!(self, Self::Rush5m)
+    }
+
+    pub const fn max_actions(self) -> usize {
+        match self {
+            Self::Standard | Self::Daily => crate::constants::MAX_ACTIONS_PER_MATCH,
+            Self::Rush5m => crate::constants::MAX_ACTIONS_RUSH_MATCH,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,7 +90,7 @@ pub struct Property {
     pub status: PropertyStatus,
     pub sale_mode: SaleMode,
     pub pending_offer_price_cents: Option<i64>,
-    pub acquired_cycle: u8,
+    pub acquired_cycle: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,8 +99,8 @@ pub struct Forecast {
     pub kind: ForecastKind,
     pub target_city: Option<CityId>, // None = global (5 cidades)
     pub reliability: Reliability,
-    pub announced_cycle: u8,
-    pub resolve_cycle: u8,
+    pub announced_cycle: u16,
+    pub resolve_cycle: u16,
     /// Parte do choque de preço já precificada no anúncio ("buy the rumor").
     pub priced_price_delta_bps: i64,
 }
@@ -117,7 +132,7 @@ pub enum EventCategory {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CycleEvent {
-    pub cycle: u8,
+    pub cycle: u16,
     pub category: EventCategory,
     pub city: Option<CityId>,
     pub prop_id: Option<u32>,
@@ -140,7 +155,7 @@ pub struct MarketOffer {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryPoint {
-    pub cycle: u8,
+    pub cycle: u16,
     pub cash_cents: i64,
     pub debt_cents: i64,
     pub net_worth_cents: i64,
@@ -170,7 +185,7 @@ pub struct GameState {
     pub seed: u64,
     pub mode: GameMode,
     pub rng_state: u64,
-    pub cycle: u8,
+    pub cycle: u16,
     pub status: GameStatus,
     pub cash_cents: i64,
     pub debt_cents: i64,
@@ -190,7 +205,7 @@ pub struct GameState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunSummary {
     pub final_net_worth_cents: i64,
-    pub final_cycle: u8,
+    pub final_cycle: u16,
     pub outcome: GameStatus,
     pub actions_count: usize,
     pub stats: RunStats,
