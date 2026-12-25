@@ -16,6 +16,7 @@ import {
   type CityId,
   type GameMode,
   type GameSnapshot,
+  type PropertyScale, 
   type PropertyType,
 } from '../lib/engine';
 import { formatErrorMessage } from '../lib/format';
@@ -35,6 +36,7 @@ export interface AffectedPropertyRef {
   id: number;
   city: CityId;
   prop_type: PropertyType;
+  scale: PropertyScale;
   condition: number;
 }
 
@@ -119,6 +121,7 @@ function computeTransition(prev: GameSnapshot, next: GameSnapshot): LastCycleTra
         id: oldProp.id,
         city: oldProp.city,
         prop_type: oldProp.prop_type,
+        scale: oldProp.scale,
         condition: oldProp.condition,
       });
       continue;
@@ -128,6 +131,7 @@ function computeTransition(prev: GameSnapshot, next: GameSnapshot): LastCycleTra
       id: cur.id,
       city: cur.city,
       prop_type: cur.prop_type,
+      scale: cur.scale,
       condition: cur.condition,
     };
 

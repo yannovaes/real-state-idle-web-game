@@ -379,7 +379,7 @@ impl GameState {
                             amount_cents: -penalty,
                             description: format!(
                                 "Ação judicial em {} (condição {cond}%)",
-                                self.properties[idx].prop_type.display_name()
+                                self.properties[idx].prop_type.scaled_display_name(self.properties[idx].scale)
                             ),
                         });
                     } else if cond >= EXEMPLARY_MIN_CONDITION
@@ -652,9 +652,60 @@ impl GameState {
                     self.apply_rent_delta(forecast.target_city, spec.rent_delta_bps);
                 }
 
-                if spec.condition_delta != 0 {
-                    self.apply_condition_delta_in_city(forecast.target_city, spec.condition_delta);
+                let affected_props = if spec.condition_delta != 0 {
+                    self.apply_condition_delta_in_city(forecast.target_city, spec.condition_delta)
+                } else {
+                    0
+                };
+
+                let mut details: Vec<String> = Vec::new();
+                if spec.price_delta_bps != 0 {
+                    details.push(format!("preço {:+}%", spec.price_delta_bps / 100));
                 }
+                if spec.rent_delta_bps != 0 {
+                    if spec.effect_duration_cycles > 0 {
+                        details.push(format!(
+                            "aluguel {:+}%/{}t",
+                            spec.rent_delta_bps / 100,
+                            spec.effect_duration_cycles
+                        ));
+                    } else {
+                        details.push(format!("aluguel {:+}%", spec.rent_delta_bps / 100));
+                    }
+                }
+                if spec.iptu_delta_bps != 0 {
+                    details.push(format!(
+                        "IPTU {:+}%/{}t",
+                        spec.iptu_delta_bps / 100,
+                        spec.iptu_duration_cycles
+                    ));
+                }
+                if spec.kind == ForecastKind::ApertoMonetario {
+                    details.push(format!(
+                        "juros 4,5%/{}t",
+                        spec.effect_duration_cycles
+                    ));
+                }
+                if spec.condition_delta != 0 {
+                    if affected_props > 0 {
+                        details.push(format!(
+                            "{:+}% cond. em {} {}",
+                            spec.condition_delta,
+                            affected_props,
+                            if affected_props == 1 { "imóvel" } else { "imóveis" }
+                        ));
+                    } else {
+                        details.push(format!(
+                            "{:+}% cond. (nenhum imóvel seu)",
+                            spec.condition_delta
+                        ));
+                    }
+                }
+                let desc = if details.is_empty() {
+                    format!("Confirmado: {}", spec.label)
+                } else {
+                    format!("Confirmado: {} ({})", spec.label, details.join(", "))
+                };
 
                 self.last_cycle_events.push(CycleEvent {
                     cycle: self.cycle,
@@ -662,7 +713,7 @@ impl GameState {
                     city: forecast.target_city,
                     prop_id: None,
                     amount_cents: 0,
-                    description: format!("Confirmado: {}", spec.label),
+                    description: desc,
                 });
             } else {
                 self.stats.forecasts_failed += 1;
@@ -720,17 +771,39 @@ impl GameState {
             }
             SurpriseKind::VerbaEmergencia => {
                 let city = pick_random_city(rng);
-                self.apply_condition_delta_in_city(Some(city), spec.condition_delta);
-                self.push_surprise_log(Some(city), 0, spec.label);
+                let affected = self.apply_condition_delta_in_city(Some(city), spec.condition_delta);
+                let desc = if affected > 0 {
+                    format!(
+                        "{} (+{}% cond. em {} {})",
+                        spec.label,
+                        spec.condition_delta,
+                        affected,
+                        if affected == 1 { "imóvel" } else { "imóveis" }
+                    )
+                } else {
+                    format!("{} (nenhum imóvel seu)", spec.label)
+                };
+                self.push_surprise_log(Some(city), 0, &desc);
             }
             SurpriseKind::IncendioFalha => {
                 if !self.properties.is_empty() {
                     let idx = rng.next_u64_below(self.properties.len() as u64) as usize;
                     let city = self.properties[idx].city;
+                    let prop_id = self.properties[idx].id;
                     let prop = &mut self.properties[idx];
                     prop.condition = apply_condition_delta(prop.condition, spec.condition_delta);
-                    let desc = format!("{} em {}", spec.label, prop.prop_type.scaled_display_name(prop.scale));
-                    self.push_surprise_log(Some(city), 0, &desc);
+                    let new_cond = prop.condition;
+                    self.last_cycle_events.push(CycleEvent {
+                        cycle: self.cycle,
+                        category: EventCategory::Surprise,
+                        city: Some(city),
+                        prop_id: Some(prop_id),
+                        amount_cents: 0,
+                        description: format!(
+                            "Surpresa: {} ({}% cond., agora {}%)",
+                            spec.label, spec.condition_delta, new_cond
+                        ),
+                    });
                 }
             }
             SurpriseKind::MultaFiscal => {
@@ -780,8 +853,19 @@ impl GameState {
             SurpriseKind::EnchenteRelampago => {
                 let city = CityId::from_index(rng.pick_weighted_index(&FLASH_FLOOD_CITY_WEIGHTS))
                     .expect("cidade válida");
-                self.apply_condition_delta_in_city(Some(city), spec.condition_delta);
-                self.push_surprise_log(Some(city), 0, spec.label);
+                let affected = self.apply_condition_delta_in_city(Some(city), spec.condition_delta);
+                let desc = if affected > 0 {
+                    format!(
+                        "{} ({}% cond. em {} {})",
+                        spec.label,
+                        spec.condition_delta,
+                        affected,
+                        if affected == 1 { "imóvel" } else { "imóveis" }
+                    )
+                } else {
+                    format!("{} (nenhum imóvel seu)", spec.label)
+                };
+                self.push_surprise_log(Some(city), 0, &desc);
             }
             SurpriseKind::InadimplenciaMassa => {
                 for prop in &self.properties {
@@ -837,12 +921,15 @@ impl GameState {
         }
     }
 
-    fn apply_condition_delta_in_city(&mut self, target: Option<CityId>, delta: i16) {
+    fn apply_condition_delta_in_city(&mut self, target: Option<CityId>, delta: i16) -> usize {
+        let mut affected = 0usize;
         for prop in &mut self.properties {
             if target.is_none() || target == Some(prop.city) {
                 prop.condition = apply_condition_delta(prop.condition, delta);
+                affected += 1;
             }
         }
+        affected
     }
 
     fn recompute_net_worth(&mut self, liquidating_close: bool) {
@@ -921,4 +1008,123 @@ pub fn replay(seed: u64, mode: GameMode, actions: &[Action]) -> Result<RunSummar
     }
 
     Ok(state.summary(actions.len()))
+}
+
+#[cfg(test)]
+mod effects_audit_tests {
+    use super::*;
+    use crate::constants::{BRL, PropertyScale, PropertyType, Reliability};
+    use crate::state::Property;
+
+    #[test]
+    fn seca_prolongada_reduz_preco_e_aluguel_de_galpoes_no_rural_agro() {
+        let mut state = GameState::new(42, GameMode::Standard);
+        state.properties.push(Property {
+            id: 1,
+            city: CityId::RuralAgro,
+            prop_type: PropertyType::ChacaraGalpao,
+            scale: PropertyScale::Medium,
+            purchase_price_cents: 210_000 * BRL,
+            condition: 100,
+            status: PropertyStatus::Rented,
+            pending_offer_price_cents: None,
+            acquired_cycle: 1,
+        });
+
+        let rent_before = state.snapshot().properties[0].estimated_rent_cents;
+        let price_before = state.cities[CityId::RuralAgro.index()].price_mult_bps;
+
+        // Injeta uma Seca Prolongada prestes a resolver com 100% de certeza via RNG
+        state.active_forecasts.clear();
+        state.active_forecasts.push(Forecast {
+            id: 99,
+            kind: ForecastKind::SecaProlongada,
+            target_city: Some(CityId::RuralAgro),
+            reliability: Reliability::Alert,
+            announced_cycle: 1,
+            resolve_cycle: state.cycle,
+            priced_price_delta_bps: -500,
+        });
+
+        // Garante confirmação determinística usando uma seed cujo roll < 8500
+        let mut rng = Rng::new(1);
+        state.resolve_due_forecasts(&mut rng);
+        assert_eq!(state.stats.forecasts_confirmed, 1);
+
+        let snap = state.snapshot();
+        let price_after = state.cities[CityId::RuralAgro.index()].price_mult_bps;
+        assert_eq!(price_after, price_before - 2_000); // restante dos -25% (-20%)
+        assert_eq!(state.city_rent_effect_bps(CityId::RuralAgro), -5_500);
+        // Com 1,00x - 0,55x = 0,45x, clampado ao piso 0,50x -> metade do aluguel
+        assert_eq!(snap.properties[0].estimated_rent_cents, rent_before / 2);
+        assert_eq!(
+            snap.cities[CityId::RuralAgro.index()].effective_rent_mult_bps,
+            5_000
+        );
+    }
+
+    #[test]
+    fn enchente_severa_danifica_condicao_dos_imoveis_da_cidade_alvo() {
+        let mut state = GameState::new(7, GameMode::Standard);
+        state.properties.push(Property {
+            id: 1,
+            city: CityId::Litoral,
+            prop_type: PropertyType::FlatVeraneio,
+            scale: PropertyScale::Large,
+            purchase_price_cents: 800_000 * BRL,
+            condition: 90,
+            status: PropertyStatus::Rented,
+            pending_offer_price_cents: None,
+            acquired_cycle: 1,
+        });
+        state.properties.push(Property {
+            id: 2,
+            city: CityId::RuralAgro,
+            prop_type: PropertyType::ChacaraGalpao,
+            scale: PropertyScale::Standard,
+            purchase_price_cents: 70_000 * BRL,
+            condition: 90,
+            status: PropertyStatus::Rented,
+            pending_offer_price_cents: None,
+            acquired_cycle: 1,
+        });
+
+        state.active_forecasts.clear();
+        state.active_forecasts.push(Forecast {
+            id: 100,
+            kind: ForecastKind::EnchenteSevera,
+            target_city: Some(CityId::Litoral),
+            reliability: Reliability::Alert,
+            announced_cycle: 1,
+            resolve_cycle: state.cycle,
+            priced_price_delta_bps: -200,
+        });
+
+        let mut rng = Rng::new(1);
+        state.resolve_due_forecasts(&mut rng);
+        assert_eq!(state.properties[0].condition, 65); // 90 - 25
+        assert_eq!(state.properties[1].condition, 90); // outra cidade intacta
+    }
+
+    #[test]
+    fn aperto_monetario_cobra_4_5_porcento_e_nao_aumenta_vacancia() {
+        let mut state = GameState::new(9, GameMode::Standard);
+        state.debt_cents = 100_000 * BRL;
+        state.active_forecasts.clear();
+        state.active_forecasts.push(Forecast {
+            id: 101,
+            kind: ForecastKind::ApertoMonetario,
+            target_city: None,
+            reliability: Reliability::Alert,
+            announced_cycle: 1,
+            resolve_cycle: state.cycle,
+            priced_price_delta_bps: -360,
+        });
+
+        let mut rng = Rng::new(1);
+        state.resolve_due_forecasts(&mut rng);
+        assert!(state.is_credit_tight());
+        assert_eq!(state.city_vacancy_extra_bps(CityId::Metropole), 0);
+        assert_eq!(loan_interest_cents(state.debt_cents, state.is_credit_tight()), 4_500 * BRL);
+    }
 }

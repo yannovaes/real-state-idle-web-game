@@ -77,6 +77,8 @@ pub struct RegisterReq {
     pub username: String,
     pub email: String,
     pub password: String,
+    #[serde(default)]
+    pub confirm_password: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -113,6 +115,11 @@ pub async fn register(
     }
     if req.password.len() < 8 || req.password.len() > 128 {
         return Err(ApiError::BadRequest("invalid_password_length"));
+    }
+    if let Some(ref confirm) = req.confirm_password {
+        if confirm != &req.password {
+            return Err(ApiError::BadRequest("passwords_do_not_match"));
+        }
     }
 
     let password_hash = hash_password_bounded(&state, req.password).await?;
@@ -304,18 +311,58 @@ async fn verify_password_bounded(
 }
 
 fn is_valid_username(u: &str) -> bool {
-    (3..=24).contains(&u.len())
-        && u.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    if !(3..=24).contains(&u.len()) {
+        return false;
+    }
+    if u.starts_with('_') || u.starts_with('-') || u.ends_with('_') || u.ends_with('-') {
+        return false;
+    }
+    if u.to_ascii_lowercase().starts_with("visitante_") {
+        return false;
+    }
+    let all_allowed = u
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    let has_letter = u.bytes().any(|b| b.is_ascii_alphabetic());
+    all_allowed && has_letter
 }
 
 fn is_valid_email(e: &str) -> bool {
-    e.len() <= 120
-        && !e.contains(' ')
-        && match e.split_once('@') {
-            Some((local, domain)) => !local.is_empty() && domain.contains('.') && domain.len() >= 3,
-            None => false,
-        }
+    if e.len() < 6 || e.len() > 120 || e.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let Some((local, domain)) = e.split_once('@') else {
+        return false;
+    };
+    if local.is_empty() || local.len() > 64 || domain.contains('@') {
+        return false;
+    }
+    if local.starts_with('.') || local.ends_with('.') || local.contains("..") {
+        return false;
+    }
+    if !local.bytes().all(|b| {
+        b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'+')
+    }) {
+        return false;
+    }
+    if domain.starts_with('.') || domain.ends_with('.') || domain.contains("..") {
+        return false;
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    let tld = labels.last().copied().unwrap_or("");
+    if tld.len() < 2 || !tld.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    labels.iter().all(|lbl| {
+        !lbl.is_empty()
+            && lbl.len() <= 63
+            && !lbl.starts_with('-')
+            && !lbl.ends_with('-')
+            && lbl.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
 }
 
 pub fn unix_now_secs() -> u64 {
@@ -338,5 +385,22 @@ mod tests {
         let parsed = PasswordHash::new(&hash).unwrap();
         assert!(Argon2::default().verify_password(b"minha-senha-segura", &parsed).is_ok());
         assert!(Argon2::default().verify_password(b"senha-errada", &parsed).is_err());
+    }
+
+    #[test]
+    fn validacao_username_e_email_funciona() {
+        assert!(is_valid_username("yandev"));
+        assert!(is_valid_username("Player_01"));
+        assert!(!is_valid_username("ab"));
+        assert!(!is_valid_username("12345"));
+        assert!(!is_valid_username("_yandev"));
+        assert!(!is_valid_username("Visitante_abc123"));
+
+        assert!(is_valid_email("yan@exemplo.com"));
+        assert!(is_valid_email("yan.dev+1@sub.dominio.com.br"));
+        assert!(!is_valid_email("sem-arroba.com"));
+        assert!(!is_valid_email("a@b.c"));
+        assert!(!is_valid_email("a..b@exemplo.com"));
+        assert!(!is_valid_email("a@b@c.com"));
     }
 }

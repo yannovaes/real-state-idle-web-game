@@ -58,6 +58,7 @@ export const SEASON_LABELS: Record<Season, string> = {
 };
 
 const ERROR_MESSAGES: Record<string, string> = {
+  passwords_do_not_match: 'As senhas informadas não coincidem.',
   invalid_username: 'Usuário deve ter de 3 a 24 caracteres (letras, números, _ ou -).',
   invalid_email: 'Informe um e-mail válido.',
   invalid_password_length: 'A senha deve ter entre 8 e 128 caracteres.',

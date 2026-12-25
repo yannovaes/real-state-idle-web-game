@@ -23,8 +23,8 @@ pub const RENOVATION_COST_PER_PT_BPS: i64 = 35; // 0,35% do preço base por pont
 pub const BROKERAGE_FEE_BPS: i64 = 500; // 5% na venda
 pub const FORCED_AUCTION_DISCOUNT_BPS: i64 = 2_500; // -25% + 5% corretagem
 pub const MAX_DEBT_TO_EQUITY_BPS: i64 = 6_000; // até 50% do patrimônio líquido
-pub const LOAN_INTEREST_NORMAL_BPS: i64 = 140; // 2,5%/ciclo
-pub const LOAN_INTEREST_TIGHT_BPS: i64 = 280; // 5,0%/ciclo em aperto monetário
+pub const LOAN_INTEREST_NORMAL_BPS: i64 = 140; // 1,4%/ciclo
+pub const LOAN_INTEREST_TIGHT_BPS: i64 = 450; // 4,5%/ciclo em aperto monetário
 
 // Multiplicadores e reversão à média
 pub const MULT_MIN_BPS: i64 = 5_000; // 0,50x
@@ -602,12 +602,12 @@ pub const FORECAST_SPECS: [ForecastSpec; 10] = [
         iptu_delta_bps: 0,
         iptu_duration_cycles: 0,
         condition_delta: 0,
-        vacancy_extra_bps: 1_000,
+        vacancy_extra_bps: 0,
         effect_duration_cycles: 5,
     },
 ];
 
-/// Pesos de cidade para Enchente Severa: Metrópole 50%, Litoral 35%, Subúrbio 15%.
+/// Pesos de cidade para Enchente Severa: Metrópole 45%, Subúrbio 20%, Litoral 35%.
 pub const FLOOD_CITY_WEIGHTS: [u32; CITY_COUNT] = [0, 45, 20, 0, 35];
 
 /// Pesos de cidade para Enchente Relâmpago: Metrópole 50%, Litoral 50%.
